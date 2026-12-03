@@ -102,6 +102,8 @@ Step-by-step: [Claude Code](https://postonce.to/integrations/claude-code?utm_sou
 
 **Any other MCP client:** point it at `https://postonce.to/mcp` (Streamable HTTP) and sign in with PostOnce when it asks. Clients without OAuth can send the header `Authorization: Bearer <your PostOnce API key>` instead (API keys are in [PostOnce preferences](https://postonce.to/dashboard/preferences?utm_source=github&utm_campaign=skills) and need a paid plan).
 
+**Local stdio (npx):** clients that run local servers can use [`@postonce/mcp`](https://www.npmjs.com/package/@postonce/mcp), which serves the same tools and forwards to `https://postonce.to/mcp` with your API key: `claude mcp add postonce -e POSTONCE_API_KEY=your_key -- npx -y @postonce/mcp`. Source: [postoncehq/mcp](https://github.com/postoncehq/mcp).
+
 ## Data and privacy
 
 - The posts, captions and media you ask your agent to publish are sent to PostOnce and on to the platforms you choose. Nothing is published without a request from you.
