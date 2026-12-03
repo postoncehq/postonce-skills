@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "postonce",
   "version": "0.1.0",
-  "description": "Write a native post for each platform and publish or schedule it to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest through their official APIs.",
+  "description": "Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest from your AI agent, with a native post for each platform, through each platform's official API.",
   "author": {
     "name": "PostOnce",
     "url": "https://postonce.to"
@@ -12,6 +12,8 @@
   "license": "MIT",
   "keywords": [
     "postonce",
+    "autopost",
+    "crossposting",
     "social-media",
     "crosspost",
     "scheduling",

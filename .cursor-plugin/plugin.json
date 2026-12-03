@@ -1,7 +1,7 @@
 {
   "name": "postonce",
   "version": "0.1.0",
-  "description": "Write a native post for every social platform, crosspost it to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest in one request, and schedule content calendars, through each platform's official API.",
+  "description": "Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest: your agent writes a native post for each platform, sends it everywhere in one request, sets up autopost workflows between accounts and schedules content calendars, through each platform's official API.",
   "author": {
     "name": "PostOnce"
   },
