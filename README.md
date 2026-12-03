@@ -100,7 +100,7 @@ Step-by-step: [Claude Code](https://postonce.to/integrations/claude-code?utm_sou
 
 **Cline:** add `https://postonce.to/mcp` as a Streamable HTTP remote server, then click **Authenticate** to sign in with PostOnce. No API key. Details: [llms-install.md](llms-install.md).
 
-**Any other MCP client:** point it at `https://postonce.to/mcp` (Streamable HTTP) and sign in with PostOnce when it asks. Clients without OAuth can send the header `Authorization: Bearer <your PostOnce API key>` instead (API keys are in [PostOnce preferences](https://postonce.to/dashboard/preferences?utm_source=github&utm_campaign=skills) and need a paid plan).
+**Any other MCP client:** point it at `https://postonce.to/mcp` (Streamable HTTP) and sign in with PostOnce when it asks. Clients without OAuth can send the header `Authorization: Bearer <your PostOnce API key>` instead (API keys are in [PostOnce preferences](https://postonce.to/dashboard/preferences?utm_source=github&utm_campaign=skills) and work on the free trial and every paid plan).
 
 **Local stdio (npx):** clients that run local servers can use [`@postonce/mcp`](https://www.npmjs.com/package/@postonce/mcp), which serves the same tools and forwards to `https://postonce.to/mcp` with your API key: `claude mcp add postonce -e POSTONCE_API_KEY=your_key -- npx -y @postonce/mcp`. Source: [postoncehq/mcp](https://github.com/postoncehq/mcp).
 
