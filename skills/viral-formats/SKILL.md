@@ -8,16 +8,16 @@ metadata:
 
 # Viral formats
 
-`references/formats.json` holds 49 short-form formats, ranked by the number of examples with over a million views, how many platforms they work on, and median views. Browse them with videos at [postonce.to/free/viral-formats](https://postonce.to/free/viral-formats).
+`references/formats.md` holds 49 short-form formats, ranked by the number of examples with over a million views, how many platforms they work on, and median views. Browse them with videos at [postonce.to/free/viral-formats](https://postonce.to/free/viral-formats).
 
-Each entry has: `rank`, `name`, `structure`, `hook`, `middle`, `ending`, `length`, `effort` (`phone-only`, `needs editing`, `needs other people`), `works_on_every_platform`, `adapt` (how to change it per platform), `good_for` (niches) and `example` (a real video).
+Each entry is a heading with its rank and name, then Structure, Hook, Middle, Ending, Length, Effort (phone-only, needs editing, needs other people), whether it works unchanged on every platform, Adapt (how to change it per platform), Good for (niches) and Example (a real video).
 
 ## Choose a format
 
 Ask, or infer, three things: the user's niche, how much effort they can put in, and where they post. Then shortlist 3 formats:
-- Prefer `works_on_every_platform: true` when they post to several platforms; one video can then go everywhere unchanged.
+- Prefer formats that work unchanged on every platform when they post to several platforms; one video can then go everywhere unchanged.
 - Match `effort`: someone filming alone on a phone should get `phone-only` formats.
-- Match `good_for` to their niche, or pick formats marked for any category.
+- Match Good for to their niche, or pick formats marked for any category.
 - Lower rank numbers are more proven; don't ignore a strong fit further down.
 
 Share each option's name, one line on why it fits, and its `example` link so they can watch it first.
