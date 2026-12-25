@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find B-roll in your own footage. Needs Python 3.9+ and ffmpeg; nothing else.
+"""Turn your camera roll into a library your AI can edit from. Needs Python 3.9+ and ffmpeg; nothing else.
 
 Originals are only ever opened for reading. Everything this tool makes goes in
 one folder, ~/broll-finder unless you pass --home.
@@ -52,6 +52,9 @@ SCAN_REASONS = {"excluded", "outside dates", "no reliable date", "private name",
                 "too short", "duplicate file", "unreadable", "cloud only", "unsupported"}
 # Sheets are about 1320 x 1500 pixels. Models count image tokens differently, so give a range.
 TOKENS_PER_SHEET = (1500, 3000)
+BEATS = ("before", "struggle", "turning point", "win", "after")  # where in a story a clip fits
+ENERGY = ("low", "medium", "high")
+SHOTS = ("close", "medium", "wide", "pov", "screen")
 SHEET_W, SHEET_H, BAR = 1320, 1500, 16
 CELLS = {"tall": (132, 234), "wide": (264, 148), "square": (188, 188)}
 
@@ -172,7 +175,7 @@ class Project:
               id integer primary key, path text unique, source text, rel text, kind text, size int, mtime real,
               quick text, duration real, w int, h int, fps real, hdr text, orient int default 1,
               date text, date_from text, status text, reason text, frames text, hashes text,
-              checked int default 0);
+              checked int default 0, mode text default 'find');
             create index if not exists files_status on files(status);
             create index if not exists files_quick on files(quick);
             create table if not exists sheets(name text primary key, ids text, reviewed int default 0);
@@ -385,6 +388,8 @@ def cmd_scan(pr, a):
     if a.screens:
         pr.set("screens", True)
     screens = pr.get("screens")
+    mode = "label" if a.label else "find"
+    photos = a.label or pr.get("photos")
     todo, seen, bundles, tally = [], 0, [], {}
     for folder in a.folder:
         root = os.path.abspath(os.path.expanduser(folder))
@@ -405,7 +410,7 @@ def cmd_scan(pr, a):
                 if kind:
                     top = os.path.relpath(d, root).split(os.sep)[0]
                     tally.setdefault((root, top), {"video": 0, "photo": 0})[kind] += 1
-                if not kind or (kind == "photo" and not pr.get("photos")):
+                if not kind or (kind == "photo" and not photos):
                     continue
                 p = os.path.join(d, n)
                 try:
@@ -424,13 +429,13 @@ def cmd_scan(pr, a):
             return "excluded"
         if PRIVATE.search(rel):
             return "private name"
-        if not screens and (SCREEN.search(rel) or (kind == "photo" and rel.lower().endswith(".png"))):
+        if not screens and not a.label and (SCREEN.search(rel) or (kind == "photo" and rel.lower().endswith(".png"))):
             return "screen capture"
         return None
 
     for p, root, rel, kind, st in todo:
         r = old.get(p)
-        if r and r["size"] == st.st_size and abs(r["mtime"] - st.st_mtime) < 1:
+        if r and r["size"] == st.st_size and abs(r["mtime"] - st.st_mtime) < 1 and r["mode"] == mode:
             why = by_name(rel, kind) or date_block(r, rules)
             if why and r["reason"] != why and not (r["reason"] == "restored"):
                 leave_out(pr, r["id"], why)
@@ -452,6 +457,8 @@ def cmd_scan(pr, a):
             return x, {"error": "unsupported"}
         try:
             q = probe(p, kind)
+            if a.label and q.get("error") == "too short" and q["duration"] >= .4:
+                q.pop("error")  # a one-second clip is normal in a B-roll folder
             if not q.get("error"):
                 q["quick"] = quick_hash(p, st.st_size)
         except OSError:
@@ -472,14 +479,14 @@ def cmd_scan(pr, a):
                                      (q["quick"], p)).fetchone()
                 why = "duplicate file" if twin else None
             pr.db.execute("""insert into files(path,source,rel,kind,size,mtime,quick,duration,w,h,fps,hdr,orient,
-                date,date_from,status,reason) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                date,date_from,status,reason,mode) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 on conflict(path) do update set size=excluded.size,mtime=excluded.mtime,quick=excluded.quick,
                 duration=excluded.duration,w=excluded.w,h=excluded.h,fps=excluded.fps,hdr=excluded.hdr,
                 orient=excluded.orient,date=excluded.date,date_from=excluded.date_from,status=excluded.status,
-                reason=excluded.reason""",
+                reason=excluded.reason,mode=excluded.mode""",
                 (p, root, rel, kind, st.st_size, st.st_mtime, q.get("quick"), q.get("duration"), q.get("w"),
                  q.get("h"), q.get("fps"), q.get("hdr"), q.get("orient", 1), q["date"], q["date_from"],
-                 "skipped" if why else "new", why))
+                 "skipped" if why else "new", why, mode))
             done += 1
             if done % 50 == 0:
                 pr.db.commit()
@@ -490,7 +497,7 @@ def cmd_scan(pr, a):
     say("Seen on disk (compare with what the phone or app says it holds; copies are often incomplete):")
     for (root, top), n in sorted(tally.items(), key=lambda x: -sum(x[1].values()))[:15]:
         say(f"  {n['video']} videos, {n['photo']} photos  {'(top folder)' if top == '.' else top}")
-    if not pr.get("photos") and any(n["photo"] for n in tally.values()):
+    if not photos and any(n["photo"] for n in tally.values()):
         say("  Photos are not included. Add --photos to include them.")
     if bundles:
         say("Skipped app libraries (export from the app, or point at a folder of exported files): "
@@ -511,6 +518,19 @@ def leave_out(pr, fid, why):
             pr.db.executemany("update files set status='new' where id=? and status='sheet'", [(i,) for i in ids])
     pr.mark(fid, "skipped", why)
     pr.db.commit()
+    path = pr.file(fid)["path"]
+    for lib in libraries(pr):
+        cat = open_library(lib)
+        left = [c for c in cat["clips"] if not (c.get("in_place") and c["source"] == path)]
+        if len(left) < len(cat["clips"]):
+            save_catalog(lib, {**cat, "clips": left})
+
+
+def libraries(pr):
+    """Every folder of ours that has a catalog: the main one and one per account or brand."""
+    root = pr.get("library") or pr.path("library")
+    subs = [os.path.join(root, d) for d in sorted(os.listdir(root))] if os.path.isdir(root) else []
+    return [d for d in [root, *subs] if os.path.exists(os.path.join(d, "catalog.json"))]
 
 
 def cmd_exclude(pr, a):
@@ -689,6 +709,9 @@ def make_stills(pr, r, every, most):
     got = [g for g in got if g]
     if not got:
         return [], [], "unreadable"
+    if r["mode"] == "label":  # somebody already chose these clips, so none is dropped for its looks
+        return [g for i, g in enumerate(got) if not i or changed(g["pic"], got[i - 1]["pic"])], [
+            g["hash"] for g in got], None
     lit = [g for g in got if g["light"] >= 16 or g["bright"] >= 40]  # fireworks and night streets stay in
     if not lit:
         return [], [], "too dark"
@@ -750,7 +773,7 @@ def cmd_stills(pr, a):
             if why == "missing":  # a drive may be unplugged; try again next time
                 say(f"  {label(r)} is not reachable. Is the drive connected?")
                 continue
-            if not why and r["reason"] != "restored":
+            if not why and r["reason"] != "restored" and r["mode"] == "find":
                 o = twin_of(pr, r, hashes)
                 if o and o["status"] == "ready" and r["w"] * r["h"] > o["w"] * o["h"]:
                     pr.mark(o["id"], "skipped", "looks the same as another")  # keep the better copy
@@ -917,7 +940,7 @@ def cmd_moments(pr, a):
         raise Stop(f"That is not valid JSON: {e}")
     if not isinstance(d, dict):
         raise Stop("Expected an object with sheets and moments.")
-    rows, problems = [], []
+    rows, ready, problems = [], {}, []
     names = [str(s).replace(".jpg", "") for s in d.get("sheets", [])]
     for s in names:
         if not pr.db.execute("select 1 from sheets where name=?", (s,)).fetchone():
@@ -925,26 +948,21 @@ def cmd_moments(pr, a):
     for n, m in enumerate(d.get("moments", []), 1):
         try:
             r = pr.file(file_id(m["id"]))
-            for k in ("what", "bucket", "emotion"):
-                if not str(m.get(k, "")).strip():
-                    raise Stop(f"'{k}' is missing")
-            if not isinstance(m.get("good_for"), list) or not m["good_for"]:
-                raise Stop("'good_for' must be a list of 2 to 4 phrases")
             if r["status"] == "skipped":
                 raise Stop(f"file was left out ({r['reason']})")
-            if not isinstance(m.get("buckets", []), list) or not isinstance(m.get("not_for", []), list):
-                raise Stop("'buckets' and 'not_for' must be lists")
-            if m.get("rotate", 0) not in (0, 90, 180, 270):
-                raise Stop("'rotate' must be 90, 180 or 270")
+            keep = check_labels(m)
             if r["kind"] == "photo":
                 t0 = t1 = 0
+            elif r["mode"] == "label" and "from" not in m:
+                t0, t1 = 0, round(r["duration"], 2)  # the whole clip
             else:
                 t0, t1 = round(float(m["from"]), 2), round(min(float(m["to"]), r["duration"]), 2)
-                if t0 < 0 or not .8 <= t1 - t0 <= 30:
+                if t0 < 0 or not (.3 if r["mode"] == "label" else .8) <= t1 - t0 <= 30:
                     raise Stop(f"{t0} to {t1} s is not a 0.8 to 30 second stretch of a {r['duration']:.1f} s video")
-            keep = {k: m[k] for k in ("what", "bucket", "buckets", "emotion", "good_for", "not_for", "rotate", "people",
-                                     "proof", "library") if m.get(k)}
-            rows.append((r["id"], t0, t1, json.dumps(keep, ensure_ascii=False)))
+            if r["mode"] == "label":
+                ready.setdefault(keep.get("library", ""), []).append((r, keep, t0, t1))
+            else:
+                rows.append((r["id"], t0, t1, json.dumps(keep, ensure_ascii=False)))
         except (Stop, KeyError, TypeError, ValueError) as e:
             problems.append(f"moment {n} ({m.get('id') if isinstance(m, dict) else m}): "
                             + (f"{e} is missing" if isinstance(e, KeyError) else str(e)))
@@ -953,11 +971,81 @@ def cmd_moments(pr, a):
     for r in rows:  # sending the same moment again updates its words and keeps its number
         pr.db.execute("insert into moments(file,start,stop,data) values(?,?,?,?) "
                       "on conflict(file,start,stop) do update set data=excluded.data", r)
+    for name, clips in ready.items():
+        label_in_place(pr, name, clips)
     pr.db.executemany("update sheets set reviewed=1 where name=?", [(s,) for s in names])
     pr.db.commit()
-    say(f"Saved {len(rows)} moments and marked {len(names)} sheets as done.")
+    say(f"Saved {len(rows) + sum(map(len, ready.values()))} moments and marked {len(names)} sheets as done.")
     if not next_sheets(pr):
         say("No sheets left in this batch.")
+
+
+def feelings():
+    return json.loads(page("feelings.json"))
+
+
+def check_labels(m, partial=False):
+    """Check one clip's labels and return the ones that are kept. Fixed lists are what make clips findable."""
+    for k in ("what", "bucket", "emotion"):
+        if not (partial and k not in m) and not str(m.get(k, "")).strip():
+            raise Stop(f"'{k}' is missing")
+    for k in ("feelings", "good_for", "buckets", "not_for"):
+        if k in m and not (isinstance(m[k], list) and all(isinstance(x, str) and x.strip() for x in m[k])):
+            raise Stop(f"'{k}' must be a list of words or phrases")
+    if not partial or "good_for" in m:
+        if not m.get("good_for"):
+            raise Stop("'good_for' needs 2 to 4 phrases")
+    if not partial or "feelings" in m:
+        known, given = feelings(), m.get("feelings") or []
+        if not 1 <= len(given) <= 3 or any(x not in known for x in given):
+            raise Stop("'feelings' needs 1 to 3 of: " + ", ".join(known))
+    for k, allowed in (("beat", BEATS), ("energy", ENERGY), ("shot", SHOTS)):
+        if m.get(k) and m[k] not in allowed:
+            raise Stop(f"'{k}' must be one of: {', '.join(allowed)}")
+    if m.get("rotate", 0) not in (0, 90, 180, 270):
+        raise Stop("'rotate' must be 90, 180 or 270")
+    return {k: m[k] for k in LABELS + ("rotate", "library") if m.get(k)}
+
+
+LABELS = ("what", "bucket", "buckets", "emotion", "feelings", "energy", "beat", "shot", "good_for", "not_for",
+          "people", "proof")
+
+
+def entry_for(r, m, file, t0, t1, **more):
+    """One catalog entry. t0 and t1 are the movement, in seconds of the clip itself."""
+    photo = r["kind"] == "photo"
+    kind = "proof" if m.get("proof") else "photo" if photo else "broll"
+    date = r["date"] if r["date_from"] != "file" else None
+    return dict(file=file, kind=kind, media=r["kind"], description=m["what"], bucket=m["bucket"],
+                buckets=list(dict.fromkeys([m["bucket"], *m.get("buckets", [])])), emotion=m["emotion"],
+                feelings=m["feelings"], energy=m.get("energy", ""), beat=m.get("beat", ""), shot=m.get("shot", ""),
+                good_for=m["good_for"], not_for=m.get("not_for", []), people=m.get("people", ""), date=date,
+                date_from=r["date_from"] if date else None, use=USES[kind],
+                moments=[] if photo else [{"from": round(t0, 2), "to": round(t1, 2), "what": m["what"]}], **more)
+
+
+def label_in_place(pr, name, clips):
+    """Add clips the person already has to a catalog. The files stay where they are, untouched."""
+    root = os.path.abspath(pr.get("library") or pr.path("library"))
+    open_library(root)
+    pr.set("library", root)
+    lib = os.path.join(root, slug(name, 40)) if name else root
+    cat = open_library(lib)
+    paths = {r["path"] for r, *_ in clips}
+    old = [c for c in cat["clips"] if c.get("in_place") and c["source"] in paths]
+    learned = {}
+    for c in old:  # labelling again replaces the words but keeps what past rejections taught
+        learned.setdefault(c["source"], []).extend(c["not_for"])
+    cat["clips"] = [c for c in cat["clips"] if c not in old]
+    for r, m, t0, t1 in clips:
+        photo = r["kind"] == "photo"
+        e = entry_for(r, m, r["path"], t0, t1, seconds=None if photo else round(r["duration"], 2), width=r["w"],
+                      height=r["h"], source=r["path"], source_from=None if photo else 0,
+                      source_to=None if photo else round(r["duration"], 2), pick_from=t0, pick_to=t1, in_place=True)
+        e["not_for"] = list(dict.fromkeys([*e["not_for"], *learned.get(r["path"], [])]))
+        cat["clips"].append(e)
+    save_catalog(lib, cat)
+    say(f"Labelled {len(clips)} clips where they are. The library has {len(cat['clips'])}: {lib}")
 
 
 def moment_rows(pr):
@@ -1162,7 +1250,7 @@ def cmd_pick(pr, a):
         raise Stop("There are no moments to show yet.")
     media = {f"m{r['mid']}": out for r, _, out in clips}
     info = [{"id": f"m{r['mid']}", "photo": r["kind"] == "photo", "what": m["what"],
-             "bucket": ("Proof · " if m.get("proof") else "") + m["bucket"], "library": m.get("library", ""),
+             "bucket": ("Proof · " if m.get("proof") else "") + m["bucket"], "library": m.get("library", ""), "feelings": m["feelings"],
              "emotion": m["emotion"], "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
              "file": label(r)} for r, m, _ in clips]
 
@@ -1248,8 +1336,9 @@ def cmd_check(pr, a):
 
 # ---------- the library ----------
 
-FIELDS = ["file", "kind", "media", "description", "bucket", "buckets", "emotion", "good_for", "not_for", "people", "date",
-          "date_from", "seconds", "width", "height", "source", "source_from", "source_to", "use"]
+FIELDS = ["file", "kind", "media", "description", "bucket", "buckets", "emotion", "feelings",
+          "energy", "beat", "shot", "good_for", "not_for", "people", "date",
+          "date_from", "seconds", "width", "height", "source", "source_from", "source_to", "use", "in_place"]
 USES = {
     "broll": "cut in at moments.from, where the movement starts; the seconds around it are spare",
     "photo": "a plain picture: choose the crop and add a zoom in the edit",
@@ -1264,7 +1353,10 @@ Short clips cut from my own footage. The originals were not changed.
   are spare, for starting earlier or running longer on purpose.
 - `kind`: `broll` is footage, `photo` is a plain picture, `proof` is a screen, number or document that is only
   used when the line is about it.
+- `emotion` is what shows on the person. `feelings` is the mood the clip gives a video, from a fixed list, so
+  "sad" or "achievement" always finds the same kind of clip. `beat` is the part of a story it suits.
 - `good_for` lists the kinds of script lines a clip suits, `not_for` the ones it was tried for and failed.
+- `in_place`: true means the clip stayed in its own folder and `file` is its full path.
 - `source`, `source_from` and `source_to` say which original a clip came from, in seconds.
 
 AI agents: read `catalog.json` first and open the clip before suggesting it. It must show what the line says,
@@ -1310,9 +1402,9 @@ def cmd_cut(pr, a):
 
 def cut_into(pr, a, lib, picked):
     cat = open_library(lib)
-    have = {(c["source"], c["pick_from"], c["pick_to"]) for c in cat["clips"]
-            if os.path.exists(os.path.join(lib, c["file"]))}
-    cat["clips"] = [c for c in cat["clips"] if (c["source"], c["pick_from"], c["pick_to"]) in have]
+    # Clips labelled in place may sit on a drive that is unplugged now, so those entries always stay.
+    cat["clips"] = [c for c in cat["clips"] if c.get("in_place") or os.path.exists(os.path.join(lib, c["file"]))]
+    have = {(c["source"], c["pick_from"], c["pick_to"]) for c in cat["clips"] if not c.get("in_place")}
     used, jobs = {c["file"].lower() for c in cat["clips"]}, []
     for r, m in picked:
         if (r["path"], r["start"], r["stop"]) in have:
@@ -1344,16 +1436,11 @@ def cut_into(pr, a, lib, picked):
         if err:
             return None, err
         q = probe(out, r["kind"])
-        kind = "proof" if m.get("proof") else "photo" if photo else "broll"
-        moments = [] if photo else [{"from": round(r["start"] - t0, 2),
-                                     "to": round(min(r["stop"] - t0, q["duration"]), 2), "what": m["what"]}]
-        return dict(file=name, kind=kind, media=r["kind"], description=m["what"], bucket=m["bucket"],
-                    buckets=list(dict.fromkeys([m["bucket"], *m.get("buckets", [])])), emotion=m["emotion"],
-                    good_for=m["good_for"], not_for=m.get("not_for", []), people=m.get("people", ""), date=date,
-                    date_from=r["date_from"] if date else None, moments=moments,
-                    seconds=None if photo else round(q["duration"], 2), use=USES[kind],
-                    width=q["w"], height=q["h"], source=r["path"], source_from=None if photo else round(t0, 2),
-                    source_to=None if photo else round(t1, 2), pick_from=r["start"], pick_to=r["stop"]), ""
+        return entry_for(r, m, name, r["start"] - t0, min(r["stop"] - t0, q["duration"]),
+                         seconds=None if photo else round(q["duration"], 2), width=q["w"], height=q["h"],
+                         source=r["path"], source_from=None if photo else round(t0, 2),
+                         source_to=None if photo else round(t1, 2), pick_from=r["start"], pick_to=r["stop"],
+                         in_place=False), ""
 
     made, failed = 0, []
     for (r, _, _, _), (entry, err) in zip(jobs, each(work, jobs, workers() // 2)):
@@ -1400,29 +1487,118 @@ def library(pr, wanted):
         os.path.expanduser(wanted or root))
     cat = read_json(os.path.join(lib, "catalog.json"), None)
     if not cat or not cat["clips"]:
-        others = [d for d in (sorted(os.listdir(root)) if os.path.isdir(root) else [])
-                  if os.path.exists(os.path.join(root, d, "catalog.json"))]
+        others = [os.path.basename(d) for d in libraries(pr) if d != root]
         raise Stop(f"There are no clips in {lib} yet." + (f" Use --library with one of: {', '.join(others)}"
                                                          if others else ""))
     return lib, cat
 
 
+def entries(lib, cat, file):
+    want = os.path.abspath(os.path.expanduser(file))
+    hit = [c for c in cat["clips"] if file.replace(os.sep, "/") == c["file"] or want == os.path.join(lib, c["file"])]
+    if not hit:
+        raise Stop(f"{file} is not in {lib}.")
+    return hit
+
+
 def cmd_not_for(pr, a):
     """Remember that a clip was tried for a line and rejected."""
     lib, cat = library(pr, a.library)
-    want = os.path.abspath(os.path.expanduser(a.file))
-    hit = [c for c in cat["clips"] if a.file.replace(os.sep, "/") == c["file"] or want == os.path.join(lib, c["file"])]
-    if not hit:
-        raise Stop(f"{a.file} is not in {lib}.")
-    if a.line not in hit[0]["not_for"]:
-        hit[0]["not_for"].append(a.line)
+    for c in entries(lib, cat, a.file):
+        if a.line not in c["not_for"]:
+            c["not_for"].append(a.line)
     save_catalog(lib, cat)
-    say(f"Saved: {hit[0]['file']} is not for \"{a.line}\".")
+    say(f"Saved: not for \"{a.line}\".")
+
+
+def cmd_fix(pr, a):
+    """Correct labels in the catalog. The clip and its file name stay as they are."""
+    lib, cat = library(pr, a.library)
+    try:
+        new = json.loads(a.labels)
+    except ValueError as e:
+        raise Stop(f"That is not valid JSON: {e}")
+    extra = set(new) - set(LABELS) if isinstance(new, dict) else {"that"}
+    if extra or not new:
+        raise Stop(f"Cannot change {', '.join(sorted(extra)) or 'nothing'}. Labels are: {', '.join(LABELS)}")
+    check_labels(new, partial=True)
+    hit = entries(lib, cat, a.file)
+    if a.at is not None:
+        hit = [c for c in hit if c["moments"] and abs(c["moments"][0]["from"] - a.at) < .01]
+    if len(hit) != 1:
+        raise Stop("That file has several moments. Say which one with --at SECOND (its moments.from).")
+    c = hit[0]
+    for k, v in new.items():
+        if k == "what":
+            c["description"] = v
+            for x in c["moments"]:
+                x["what"] = v
+        elif k == "proof":
+            c["kind"] = "proof" if v else "photo" if c["media"] == "photo" else "broll"
+            c["use"] = USES[c["kind"]]
+        else:
+            c[k] = v
+    c["buckets"] = list(dict.fromkeys([c["bucket"], *c["buckets"]]))
+    save_catalog(lib, cat)
+    say(f"Fixed the labels of {c['file']}.")
+
+
+def cmd_feelings(pr, a):
+    for name, f in feelings().items():
+        say(f"{name}: {f['looks']}")
+
+
+def cmd_overview(pr, a):
+    """What the library is rich in, and what it lacks."""
+    lib, cat = library(pr, a.library)
+    clips = cat["clips"]
+    say(f"{len(clips)} clips in {lib}")
+    for title, names, of in (("Feelings", [k for k in feelings() if k != "neutral"], lambda c: c["feelings"]),
+                             ("Story", BEATS, lambda c: [c["beat"]]),
+                             ("Subjects", sorted({b for c in clips for b in c["buckets"]}), lambda c: c["buckets"])):
+        n = {k: sum(k in of(c) for c in clips) for k in names}
+        have = sorted((k for k in names if n[k]), key=lambda k: -n[k])
+        say(f"{title}: " + (", ".join(f"{k} {n[k]}" for k in have) or "none labelled"))
+        if title != "Subjects" and len(have) < len(names):
+            say("  nothing for: " + ", ".join(k for k in names if not n[k]))
+
+
+def line_feelings(line):
+    """The feelings a script line asks for. "I was not happy" does not ask for happy."""
+    text = " " + re.sub(r"[^\w'-]+", " ", line.lower().replace("\u2019", "'")) + " "
+    stems, found = text.split(), []
+    for name, f in feelings().items():
+        for cue in f["lines"] + [name]:
+            if " " in cue or "'" in cue or "-" in cue:
+                at = text.find(f" {cue} ")
+                before = text[:at].split() if at >= 0 else None
+            else:
+                want = words(cue)
+                i = next((i for i, w in enumerate(stems) if want and words(w) == want), None)
+                before = stems[:i] if i is not None else None
+            if before is not None and not any(w in ("not", "no", "never", "without") or w.endswith("n't")
+                                              for w in before[-2:]):
+                found.append(name)
+                break
+    return found
 
 
 def cmd_find(pr, a):
     lib, cat = library(pr, a.library)
-    clips = cat["clips"]
+    known = feelings()
+    for x in a.feeling or []:
+        if x not in known:
+            raise Stop(f"'{x}' is not on the list. Use: {', '.join(known)}")
+    clips = [c for c in cat["clips"] if (not a.feeling or set(a.feeling) & set(c["feelings"]))
+             and (not a.beat or c["beat"] == a.beat) and (not a.energy or c["energy"] == a.energy)
+             and (not a.after or (c["date"] or "") >= parse_day(a.after))
+             and (not a.before or "0" < (c["date"] or "") <= parse_day(a.before))]
+    if not clips:
+        say("No clip fits those filters.")
+        return
+    mood = line_feelings(a.line or "")
+    if mood:
+        say("The line reads as: " + ", ".join(mood))
     docs = [{**{w: 1 for w in words(" ".join([*c["buckets"], c["file"].replace("/", " ")]))},
              **{w: 2 for w in words(c["description"] + " " + c["emotion"])},
              **{w: 3 for w in words(" ".join(c["good_for"]))}} for c in clips]
@@ -1431,16 +1607,19 @@ def cmd_find(pr, a):
         for w in d:
             seen[w] = seen.get(w, 0) + 1
     q = set(words(a.line or ""))
-    ranked = sorted(((sum(d[w] * math.log(1 + len(clips) / seen[w]) for w in q if w in d), i)
+    feel = 2.2 * math.log(1 + len(clips))  # a shared feeling beats one word that happens to match
+    ranked = sorted(((sum(d[w] * math.log(1 + len(clips) / seen[w]) for w in q if w in d)
+                      + feel * len(set(mood) & set(clips[i]["feelings"])), i)
                      for i, d in enumerate(docs)), key=lambda x: (-x[0], x[1]))
     if a.line and not a.all:
         ranked = [x for x in ranked if x[0] > 0][:a.top]
         if not ranked:
-            say("No clip shares a word with that line. Run `find --all` and judge by meaning.")
+            say("No clip shares a word or a feeling with that line. Run `find --all` and judge by meaning.")
     for s, i in ranked:
         c = clips[i]
-        say(json.dumps({"words": round(s, 1), "kind": c["kind"], "file": os.path.join(lib, c["file"]), "shows": c["description"],
-                        "emotion": c["emotion"], "good_for": c["good_for"], "not_for": c["not_for"],
+        say(json.dumps({"match": round(s, 1), "kind": c["kind"], "file": os.path.join(lib, c["file"]), "shows": c["description"],
+                        "emotion": c["emotion"], "feelings": c["feelings"], "energy": c["energy"],
+                        "beat": c["beat"], "good_for": c["good_for"], "not_for": c["not_for"],
                         "date": c["date"], "cut_in_at": c["moments"][0]["from"] if c["moments"] else None,
                         "seconds": c["seconds"]},
                        ensure_ascii=False))
@@ -1488,7 +1667,8 @@ def cmd_status(pr, a):
         show_estimate(pr)
     step = ("look at the sheets above, then `moments`" if waiting else "`check` (optional), then `sheets`"
             if pr.count("status='ready'") else "`stills`" if pr.count("status='new'") else
-            "`pick`" if any("m%d" % r["mid"] not in c for r in ms) else "`cut`, then `find`" if ms else "`scan`")
+            "`pick`" if any("m%d" % r["mid"] not in c for r in ms) else "`cut`, then `find`" if ms else
+            "`overview` and `find`" if libraries(pr) else "`scan`")
     say("Next: " + step)
 
 
@@ -1544,6 +1724,8 @@ def main():
     s = add("scan", cmd_scan, "list the videos in a folder and estimate the work")
     s.add_argument("folder", nargs="+")
     s.add_argument("--photos", action="store_true", help="also include photos")
+    s.add_argument("--label", action="store_true",
+                   help="these are finished clips: label them where they are, without picking or cutting")
     s.add_argument("--screens", action="store_true", help="also include screenshots and screen recordings, as proof clips")
     rules(s)
     s = add("exclude", cmd_exclude, "leave out more folders, apps, dates or files")
@@ -1583,7 +1765,20 @@ def main():
     s.add_argument("line", nargs="?")
     s.add_argument("--library", metavar="FOLDER_OR_NAME")
     s.add_argument("--top", type=int, default=12)
+    s.add_argument("--feeling", action="append", help="only clips with this feeling, e.g. sad (can be repeated)")
+    s.add_argument("--beat", choices=BEATS, help="only clips for this part of a story")
+    s.add_argument("--energy", choices=ENERGY)
+    s.add_argument("--after", metavar="YYYY-MM-DD", help="only clips filmed from this day on")
+    s.add_argument("--before", metavar="YYYY-MM-DD", help="only clips filmed up to this day")
     s.add_argument("--all", action="store_true", help="list every clip, best word matches first")
+    s = add("fix", cmd_fix, "correct a clip's labels in the catalog")
+    s.add_argument("file")
+    s.add_argument("labels", help='JSON with only what changes, e.g. \'{"feelings": ["sad"]}\'')
+    s.add_argument("--at", type=float, help="which moment, when one file has several")
+    s.add_argument("--library", metavar="FOLDER_OR_NAME")
+    add("feelings", cmd_feelings, "list the feelings and what each looks like")
+    s = add("overview", cmd_overview, "what the library has plenty of, and what it lacks")
+    s.add_argument("--library", metavar="FOLDER_OR_NAME")
     s = add("not-for", cmd_not_for, "remember that a clip did not fit a script line")
     s.add_argument("file")
     s.add_argument("line")

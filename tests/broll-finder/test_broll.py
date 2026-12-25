@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
 
     def moment(self, f, a=.5, z=2.5, what="A thing happens", **more):
         return {"id": f["id"], "from": a, "to": z, "what": what, "bucket": "Tests", "emotion": "calm",
-                "good_for": ["testing a line"], **more}
+                "feelings": ["neutral"], "good_for": ["testing a line"], **more}
 
     def save(self, *moments, ok=True):
         return self.b("moments", "-", ok=ok, data=json.dumps({"sheets": [], "moments": moments}))
@@ -250,6 +250,63 @@ class Cutting(Base):
         self.assertIn("0 found", self.b("status"))
 
 
+class Labels(Base):
+    def test_label_clips_already_owned(self):
+        f = self.ready("--label", "--exclude", "Family")
+        j = os.path.join
+        for n in ("dark.mp4", "blurry.mp4", "short.mp4", "Screen Recording 2024-01-02.mp4", "smaller copy.mp4", "photo.jpg"):
+            self.assertIn(f[n]["status"], ("sheet", "ready"), n + " was chosen by the person, so it stays")
+        self.assertEqual(f["my passport.mp4"]["why"], "private name")
+        short = {k: v for k, v in self.moment(f["short.mp4"], what="Medal held up", feelings=["achievement"]).items()
+                 if k not in ("from", "to")}
+        self.save(short, self.moment(f["copy.mp4"], 0, 2, "Walks alone in rain", feelings=["sad", "lonely"], beat="struggle"),
+                  self.moment(f["copy.mp4"], 3, 5, "Laughs with friends", feelings=["happy"]))
+        c = self.catalog()
+        self.assertEqual([x["file"] for x in c], [j(self.src, n) for n in ("short.mp4", "copy.mp4", "copy.mp4")])
+        self.assertEqual((c[0]["moments"][0]["from"], c[0]["moments"][0]["to"], c[0]["in_place"]), (0, 1, True))
+        self.assertIn("0 found", self.b("status"))  # nothing to pick or cut
+        self.b("not-for", c[0]["file"], "easy money")
+        self.b("fix", c[1]["file"], '{"feelings": ["tired"]}', "--at", 0)
+        self.assertIn("several moments", self.b("fix", c[1]["file"], '{"feelings": ["sad"]}', ok=False))
+        self.assertIn("needs 1 to 3 of", self.b("fix", c[0]["file"], '{"feelings": ["meh"]}', ok=False))
+        self.assertEqual(self.catalog()[1]["feelings"], ["tired"])
+        self.save({**short, "what": "Gold medal held up"})
+        again = [x for x in self.catalog() if x["file"] == j(self.src, "short.mp4")]
+        self.assertEqual([(x["description"], x["not_for"]) for x in again], [("Gold medal held up", ["easy money"])])
+        self.b("cut")
+        self.assertEqual(len(self.catalog()), 3, "cutting must not drop clips labelled in place")
+        self.b("exclude", "--id", f["short.mp4"]["id"])
+        self.assertEqual(len(self.catalog()), 2)
+
+    def test_finding_by_feeling(self):
+        os.makedirs(os.path.join(self.home, "library"))
+        shows = {"happy": "Friends dancing in a kitchen", "achievement": "Runner lifts a cup", "inspired": "Hiker reaches a ridge at sunrise",
+                 "excited": "Kids race to the sea", "loved": "Grandparent hugs a child", "free": "Car on an empty coast road",
+                 "calm": "Tea by a window", "determined": "Boxer hits a bag at dawn", "nervous": "Speaker paces backstage",
+                 "sad": "Head in hands on the stairs", "lonely": "One diner in an empty cafe", "tired": "Eyes rubbed at a desk",
+                 "stuck": "Commuter stares at the floor", "frustrated": "Laptop slammed shut", "surprised": "Hands over an open mouth",
+                 "funny": "Hat blown into a pond"}
+        clips = [dict(file=f"a/{n}.mp4", kind="broll", media="video", description=v, bucket="Life", buckets=["Life"], emotion="",
+                      feelings=[k], energy="high" if k == "excited" else "low", beat="struggle" if k in ("sad", "stuck") else "",
+                      shot="", good_for=[], not_for=[], date="2024-01-01" if k == "calm" else "2020-01-01", seconds=3,
+                      moments=[{"from": 1.5, "to": 2}], use="") for n, (k, v) in enumerate(shows.items())]
+        with open(os.path.join(self.home, "library", "catalog.json"), "w") as fh:
+            json.dump({"version": 1, "clips": clips}, fh)
+        top = lambda *a: [json.loads(x)["feelings"][0] for x in self.b("find", *a).splitlines() if x.startswith("{")]
+        for line, want in {"I was terrified to post my first video": "nervous", "That was my lowest point": "sad",
+                           "We finally hit our first milestone": "achievement", "It\u2019s never too late to chase the dream": "inspired",
+                           "I ate lunch by myself for a year": "lonely", "I was completely burned out": "tired",
+                           "I felt trapped in my 9 to 5": "stuck", "Nobody saw the hard work": "determined",
+                           "My parents always had my back": "loved", "Now I can work from anywhere": "free",
+                           "I couldn't believe what happened next": "surprised", "Then everything went wrong": "frustrated"}.items():
+            self.assertEqual(top(line, "--top", 1), [want], line)
+        self.assertNotIn("happy", top("I was not happy"))
+        self.assertEqual(top("--feeling", "sad"), ["sad"])
+        self.assertEqual(top("--beat", "struggle"), ["sad", "stuck"])
+        self.assertEqual(top("--after", "2023-01-01"), ["calm"])
+        self.assertIn("nothing for: before, turning point, win, after", self.b("overview"))
+
+
 class Pages(Base):
     def start(self, name):
         p = subprocess.Popen(self.cmd(name), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -369,7 +426,7 @@ if __name__ == "__main__":
         make_clips.main(os.path.join(t, "clips"))
         env = {**os.environ, "BROLL_TEST_CLIPS": os.path.join(t, "clips")}
         groups = [subprocess.Popen([sys.executable, "-B", __file__, g], env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True) for g in ("Sorting", "Cutting", "Pages", "Interrupted")]
+                                   stderr=subprocess.STDOUT, text=True) for g in ("Sorting", "Cutting", "Pages", "Labels", "Interrupted")]
         for g in groups:
             print(g.communicate()[0])
         sys.exit(any(g.returncode for g in groups))

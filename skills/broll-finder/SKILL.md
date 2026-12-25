@@ -1,6 +1,6 @@
 ---
 name: broll-finder
-description: Find B-roll in the user's own videos and photos. Scans a folder or drive, spots moments worth using, lets the user keep or reject each clip with the arrow keys on a local page, then cuts the kept ones into a labelled library that can be searched by script line. Use when the user says "find B-roll in this folder", wants to reuse old phone footage, asks to organise or label clips, or asks "find a clip for this line" of a script.
+description: Turn a camera roll into a library an AI can edit from. Finds B-roll moments in the user's own videos and photos, lets them keep or reject each clip with the arrow keys, and labels every clip by what it shows, its feeling (happy, sad, inspired, achievement and more) and the script lines it suits. Also labels a B-roll folder they already have. Use when the user says "find B-roll in this folder", "label my clips", "find a sad clip" or "find a clip for this line", or wants to reuse old footage.
 metadata:
   author: PostOnce
   version: "0.1.0"
@@ -8,13 +8,18 @@ metadata:
 
 # B-roll finder
 
-Turns a folder of old footage into short, labelled clips the user has approved. You look at small stills and suggest moments. The user decides.
+**Turn your camera roll into a library your AI can edit from.** You look at small stills, suggest moments and label them. The user decides what stays.
+
+There are two ways in, and both end in the same searchable library:
+
+- **Raw footage** (a phone backup, a drive): find moments, let the user pick, cut them. Follow steps 1 to 7.
+- **Clips they already have** (a B-roll folder): label each one where it is, with no picking and no cutting. Do steps 1 to 4 with `broll scan "/path" --label`, then go to step 7.
 
 Everything runs through `scripts/broll.py` in this skill's folder. It needs Python 3.9 or newer and ffmpeg, and works on macOS, Windows and Linux. It needs an agent that can run commands on the computer holding the footage, such as Claude Code, Codex or Cursor; a chat in the browser cannot reach a local drive.
 
 Below, `broll` means `python3 "<this skill's folder>/scripts/broll.py"` (`python` on Windows). Work is saved in `~/broll-finder`. To use another place, put `--home FOLDER` before the command every time.
 
-**If the user already has a library and wants a clip for a line, go to step 7.** If a search was started earlier, run `broll status`: it says what is done and what comes next.
+**If broll-finder already made a library and wants a clip for a line, go to step 7.** If a search was started earlier, run `broll status`: it says what is done and what comes next.
 
 ## Rules
 
@@ -54,6 +59,8 @@ broll scan "/path/to/folder" --exclude Family --exclude whatsapp --exclude-dates
 
 The scan prints an estimate. **Tell the user the time and AI usage, and wait for a yes if it is more than about 10 sheets.** For a big archive, suggest one batch first; it gives real timings.
 
+**For a folder of finished clips, add `--label`.** It includes photos, screens and very short clips, and drops nothing for being dark, blurry or alike, because the user already chose them. The files are never moved, renamed or changed; the catalog points to them where they are.
+
 ## 3. Take the stills
 
 ```
@@ -87,13 +94,19 @@ broll moments - <<'JSON'
  "moments": [
   {"id": "v12", "from": 5.3, "to": 9.0,
    "what": "Two friends jump off a pier", "bucket": "Travel and places",
-   "emotion": "excited", "good_for": ["taking the leap", "doing it scared", "summer with friends"],
+   "emotion": "laughing, wide eyes", "feelings": ["excited", "free"],
+   "energy": "high", "beat": "turning point", "shot": "wide",
+   "good_for": ["taking the leap", "doing it scared", "summer with friends"],
    "not_for": ["working hard"]}
  ]}
 JSON
 ```
 
-Optional fields: `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. Add `"rotate": 90` if a picture lies on its side. If your shell has no `<<`, save the JSON to a file and pass its path.
+**Labels are what make a clip findable, so take care with them.** `emotion` is what shows on the person, in your words. `feelings` is the mood the clip gives a video: 1 to 3 from a fixed list that `broll feelings` prints. Because the list is fixed, "sad" or "achievement" always finds the same kind of clip.
+
+With `--label`, leave out `from` and `to` to use the whole clip, or give them to mark where the action is. These clips go straight into the library.
+
+Optional fields: `energy`, `beat`, `shot`, `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. Add `"rotate": 90` if a picture lies on its side. If your shell has no `<<`, save the JSON to a file and pass its path.
 
 Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pick after each batch.
 
@@ -123,7 +136,14 @@ Options: `--spare 0` for clips with nothing extra, `--sound` keeps the audio, `-
 broll find "I was scared to post my first video"
 ```
 
-This matches words, so it misses clips that mean the same in other words. If the results are weak, run `broll find --all` and judge by meaning. Add `--library "Brand name"` when there are separate libraries.
+Or search by mood, story part or time:
+
+```
+broll find --feeling sad --feeling lonely
+broll find "the day it all worked" --beat win --after 2023-01-01
+```
+
+A line is matched by its words and by the feeling it asks for, so "I was terrified" finds nervous clips. It still misses some clips that mean the same in other words. If the results are weak, run `broll find --all` and judge by meaning. Add `--library "Brand name"` when there are separate libraries.
 
 Finding moments is generous; matching a line is strict. A clip must pass **both** checks:
 
@@ -134,9 +154,9 @@ Also check that the date fits the time the line is about. **Open the clip before
 
 Offer up to 3 per line with the file and why it fits, and don't use one clip twice in a video. **If nothing passes both checks, use no B-roll and stay on the speaker's face.** Hooks, opinions and punchlines are often stronger that way anyway.
 
-When the user rejects a clip for a line, remember it: `broll not-for "<file>" "<line>"`.
+When the user rejects a clip for a line, remember it: `broll not-for "<file>" "<line>"`. If a label was the reason, correct it: `broll fix "<file>" '{"feelings": ["calm"]}'`.
 
-If lines are left without a clip, search the footage that hasn't been looked at yet first. Only then list what is missing, as ideas to film.
+If lines are left without a clip, search the footage that hasn't been looked at yet first. Only then list what is missing, as ideas to film. `broll overview` shows what the library has plenty of and what it lacks. Many archives are full of wins and trips and have almost nothing for the struggle before them.
 
 ## 8. Post it (optional)
 

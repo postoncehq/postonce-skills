@@ -48,7 +48,11 @@ Fill each round with videos. Offer a photo only as proof (a letter, an award, a 
 | `what` | One plain sentence on what is visible, up to about 10 words. It becomes the file name, so leave out private names. |
 | `bucket` | The one main subject; it becomes the folder. |
 | `buckets` | Optional. Other subjects it also fits. |
-| `emotion` | One or two words for what shows. Use `calm` or `neutral` when little does. |
+| `emotion` | What shows on the person, in a few words: "laughing", "head down, tense". |
+| `feelings` | 1 to 3 from the fixed list, strongest first. See below. |
+| `energy` | `low`, `medium` or `high`: how much is going on. |
+| `beat` | Where in a story it fits: `before`, `struggle`, `turning point`, `win` or `after`. Leave it out when it could be any. |
+| `shot` | `close`, `medium`, `wide`, `pov` or `screen`. Helps an editor vary the shots. |
 | `good_for` | 2 to 4 kinds of script lines it suits, in the words a person would say: "nobody saw the work", not "perseverance". |
 | `not_for` | Optional. Lines it seems to suit but doesn't, such as smiling in a clip about fear. |
 | `people` | Optional. "none", "one person", "a group". Names only if the user gives them. |
@@ -56,3 +60,21 @@ Fill each round with videos. Offer a photo only as proof (a letter, an award, a 
 **Suggest the buckets from this person's own footage and topics.** After the first few sheets, propose 6 to 12 that fit their life, such as "Orders and stock" for a shop owner or "Matches" for an athlete, and agree on them before labelling the rest. Then keep to that list.
 
 Judge emotion from several stills around the moment, never one, and write down what is visible. Never guess who somebody is.
+
+## Choosing the feelings
+
+Run `broll feelings` for the list and what each one looks like. People search with these words, so choose them with care.
+
+- **Ask what a viewer would feel with the sound off.** If you need the backstory to feel it, that feeling isn't in the clip.
+- **Read the body, the place and the light together.** Standing alone in the rain at night is `sad` or `lonely` with no tears. The same person laughing in the rain is `free`.
+- **Mixed is normal.** Crying at a finish line is `achievement` first, not `sad`.
+- **Keep the close ones apart:**
+  - `achievement` shows the result: the medal, the finished thing, the hug after. `determined` shows the work before it.
+  - `inspired` makes the viewer want to go and do something: a big step, going on alone, a long climb. A pretty view on its own is `calm`.
+  - `sad` is hurt or loss, `tired` is no energy left, `stuck` is the same day again, `lonely` is nobody there.
+  - `excited` is about to happen or happening now. `happy` is simply enjoying it.
+- **Use `neutral` honestly.** A useful shot of hands typing has no feeling. A false `inspired` spoils every later search.
+
+## Feeling and pace
+
+When you suggest clips for a script, let the feeling set the pace. Happy or busy lines take several short, high-energy shots. Heavy lines take one low-energy shot that is held, and there a nearly still picture can be right, the one exception to opening on movement.
