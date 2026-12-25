@@ -82,8 +82,17 @@ class Base(unittest.TestCase):
         self.b("scan", self.src, *scan)
         self.b("stills")
         self.b("consent", "--agreed")
-        self.b("sheets")
+        self.sheets()
         return self.files()
+
+    def sheets(self, *flags, private=()):
+        """Blurred sheets, cleared, then the clear ones."""
+        out = self.b("sheets", *flags)
+        blur = sorted(set(re.findall(r"blur-\d+", out)))
+        if blur:
+            self.b("screen", *blur, *(["--private", *private] if private else []))
+            out = self.b("sheets", *flags)
+        return out
 
     def moment(self, f, a=.5, z=2.5, what="A thing happens", **more):
         return {"id": f["id"], "from": a, "to": z, "what": what, "bucket": "Tests", "emotion": "calm",
@@ -121,12 +130,12 @@ class Sorting(Base):
         self.assertIn("has not agreed", self.b("sheets", ok=False))
         self.assertIn("has not agreed", self.b("strip", "v4", "--from", 0, "--to", 1, ok=False))
         self.b("consent", "--agreed")
-        self.b("sheets")
+        self.sheets()
         n = len(os.listdir(os.path.join(self.home, "sheets")))
         self.b("exclude", "--exclude", "trip")
         self.assertLess(len(os.listdir(os.path.join(self.home, "sheets"))), n, "sheets with that file must go")
         self.b("stills")
-        self.b("sheets")
+        self.sheets()
         f = self.files()
         self.assertTrue(all(x["why"] for n, x in f.items() if n.startswith("trip")))
 
@@ -208,7 +217,7 @@ class Cutting(Base):
 
     def test_options_and_photo(self):
         f = self.ready("--photos")
-        self.b("sheets", "--photos-unchecked")
+        self.sheets("--photos-unchecked")
         self.save(self.moment(f["copy.mp4"], 2, 4), {k: v for k, v in self.moment(f["photo.jpg"], what="Photo").items()
                                                     if k not in ("from", "to")},
                   self.moment(f[os.path.join("trip", "starts at 3.mp4")], 3, 5, "Wide"))
@@ -248,6 +257,56 @@ class Cutting(Base):
                         self.moment(f["dark.mp4"]), {"id": "v999"}, {"id": f["copy.mp4"]["id"]}, ok=False)
         self.assertIn("Nothing was saved", out)
         self.assertIn("0 found", self.b("status"))
+
+
+class Private(Base):
+    def test_blurred_first_and_same_evening(self):
+        d = os.path.join(self.tmp, "nights")
+        os.makedirs(d)
+        for name, vf in (("20240301_220000", "negate"), ("20240302_013000", "hflip"), ("20240302_190000", "vflip")):
+            make_clips.ff("-i", os.path.join(self.src, "trip", "starts at 3.mp4"), "-vf", vf, "-c:v", "libx264",
+                          "-preset", "ultrafast", "-map_metadata", "-1", os.path.join(d, name + ".mp4"))
+        self.b("scan", d)
+        self.b("stills")
+        self.b("consent", "--agreed")
+        f = self.files()
+        first = f["20240301_220000.mp4"]["id"]
+        self.assertIn("blur-00001", self.b("sheets"))
+        self.assertIn("not been cleared", self.b("strip", first, "--from", 0, "--to", 1, ok=False))
+        self.save(self.moment(f["20240301_220000.mp4"]), ok=False)
+        self.assertIn("not on the sheets", self.b("screen", "blur-00001", "--private", "v99", ok=False))
+        out = self.b("screen", "blur-00001", "--private", first)
+        self.assertIn("1 private files, 0 copies and 1 files", out)
+        self.assertIn("Made 0 blurred sheets and 1 clear", self.b("sheets"))
+        f = self.files()
+        self.assertEqual([f[k + ".mp4"]["why"] or f[k + ".mp4"]["status"] for k in (
+            "20240301_220000", "20240302_013000", "20240302_190000")],
+            ["private", "same evening as a private clip", "sheet"])
+        self.assertNotIn("20240301", "".join(x for x in self.b("list").splitlines() if "private\t" in x).replace("2024-", ""))
+        # Copies that turn up later stay out: an exact one, a smaller one, and another clip from that night.
+        src = os.path.join(d, "20240301_220000.mp4")
+        shutil.copy(src, os.path.join(d, "exact.mp4"))
+        make_clips.ff("-i", src, "-vf", "scale=640:-2", "-c:v", "libx264", "-preset", "ultrafast", os.path.join(d, "small.mp4"))
+        make_clips.ff("-i", os.path.join(self.src, "copy.mp4"), "-map_metadata", "-1", "-c", "copy",
+                      os.path.join(d, "20240301_233000.mp4"))
+        self.b("scan", d)
+        self.b("stills")
+        f = self.files()
+        self.assertEqual((f["exact.mp4"]["why"], f["small.mp4"]["why"], f["20240301_233000.mp4"]["why"]),
+                         ("duplicate file", "private", "same evening as a private clip"))
+
+    def test_scenes(self):
+        import broll
+        self.assertEqual(broll.scene_reason({"bedroom": .3, "people": .9}, 120), "maybe private: bedroom")
+        self.assertEqual(broll.scene_reason({"people": .5}, 30), "maybe private: people in the dark")
+        self.assertIsNone(broll.scene_reason({"people": .9, "kitchen": .8}, 120))
+        self.assertIsNone(broll.scene_reason({"night_sky": .9}, 10))
+        if sys.platform == "darwin":  # the real thing answers and lets a test pattern through
+            still = os.path.join(self.home, "still.bmp")
+            with open(still, "wb") as fh:
+                fh.write(broll.bitmap(480, 270, bytes([90, 160, 90]) * 480 * 270))
+            self.assertIsNone(broll.scene_check([dict(large=still, light=130)]))
+            self.assertIn("not checked", broll.scene_check([dict(large=still + ".gone", light=130)]))
 
 
 class Labels(Base):
@@ -370,10 +429,32 @@ class Pages(Base):
         self.call(url + "finish", {"hide": [i]})
         p.communicate(timeout=10)
         self.b("consent", "--agreed")
-        self.b("sheets")
+        self.sheets()
         f = self.files()
         self.assertEqual(f["copy.mp4"]["why"], "hidden by the person")
         self.assertEqual(f["photo.jpg"]["status"], "sheet")
+
+    def test_held_files_need_the_person(self):
+        import sqlite3
+        self.b("scan", self.src)
+        self.b("stills")
+        self.b("consent", "--agreed")
+        f = self.files()
+        one, two = f["copy.mp4"]["id"], f[os.path.join("trip", "starts at 3.mp4")]["id"]
+        db = sqlite3.connect(os.path.join(self.home, "project.db"))
+        db.execute("update files set status='held', reason='maybe private: pool' where id in (?,?)", (one[1:], two[1:]))
+        db.commit()
+        db.close()
+        self.assertIn("2 files are held back", self.sheets())
+        self.assertIn("not been cleared", self.b("strip", one, "--from", 0, "--to", 1, ok=False))
+        p, url = self.start("check")
+        self.assertEqual([x["held"] for x in json.loads(self.call(url + "state")[1])], ["maybe private: pool"] * 2)
+        self.call(url + "finish", {"hide": [int(two[1:])]})
+        p.communicate(timeout=10)
+        self.assertIn("0 blurred sheets and 1 clear", self.b("sheets"))
+        f = self.files()
+        self.assertEqual((f["copy.mp4"]["status"], f["copy.mp4"]["why"]), ("sheet", ""))
+        self.assertEqual(f[os.path.join("trip", "starts at 3.mp4")]["why"], "hidden by the person")
 
 
 class Interrupted(Base):
@@ -403,7 +484,7 @@ class Interrupted(Base):
         good = [x for x in self.files().values() if x["status"] == "ready"]
         self.assertGreater(len(good), 8)
         self.b("consent", "--agreed")
-        self.b("sheets")
+        self.sheets()
         self.save(*[self.moment(x, 0, 2.5, f"Pattern {n}") for n, x in enumerate(good)])
         self.keep(len(good))
         cat = os.path.join(self.home, "library", "catalog.json")
@@ -426,7 +507,7 @@ if __name__ == "__main__":
         make_clips.main(os.path.join(t, "clips"))
         env = {**os.environ, "BROLL_TEST_CLIPS": os.path.join(t, "clips")}
         groups = [subprocess.Popen([sys.executable, "-B", __file__, g], env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True) for g in ("Sorting", "Cutting", "Pages", "Labels", "Interrupted")]
+                                   stderr=subprocess.STDOUT, text=True) for g in ("Sorting", "Cutting", "Pages", "Labels", "Private", "Interrupted")]
         for g in groups:
             print(g.communicate()[0])
         sys.exit(any(g.returncode for g in groups))

@@ -71,7 +71,7 @@ You:    Show me my sad clips from 2023.
 You:    Label the B-roll folder I already have.
 ```
 
-It needs an agent that runs on your computer (Claude Code, Codex or Cursor), Python 3.9+ and [ffmpeg](https://ffmpeg.org/download.html). Your originals are never changed. Small stills go to the AI model you use, so your agent asks first and you choose what to leave out; full videos stay on your computer.
+It needs an agent that runs on your computer (Claude Code, Codex or Cursor), Python 3.9+ and [ffmpeg](https://ffmpeg.org/download.html). Your originals are never changed. Small stills go to the AI model you use, so your agent asks first, looks at blurred stills before clear ones, and you choose what to leave out. No filter is perfect, so leave out folders you know are private; full videos stay on your computer.
 
 ## Setup (about a minute)
 

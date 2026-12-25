@@ -25,7 +25,7 @@ button.main{background:var(--keep);border-color:var(--keep);color:#0b1a0f}button
 </head>
 <body>
 <header>
-  <div><h1 id="title">Click anything the AI should not see</h1><p id="note">This page runs only on your computer. Look for ID, bank cards, documents, children and private moments.</p></div>
+  <div><h1 id="title">Click anything the AI should not see</h1><p id="note">This page runs only on your computer. Look for ID, bank cards, documents, children and private moments. Faded files are already hidden: click one to show it.</p></div>
   <nav><button id="back">Back</button><span id="where"></span><button id="next">Next</button><button id="finish" class="main">Finish</button></nav>
 </header>
 <div id="grid"></div>
@@ -35,7 +35,7 @@ let files = [], at = 0;
 function card(f) {
   const b = document.createElement('button'), img = new Image(), state = document.createElement('b'), name = document.createElement('span');
   b.className = 'card';
-  const paint = () => { b.setAttribute('aria-pressed', hide.has(f.id)); state.textContent = hide.has(f.id) ? 'Hidden' : f.name; };
+  const paint = () => { b.setAttribute('aria-pressed', hide.has(f.id)); state.textContent = (hide.has(f.id) ? 'Hidden' : f.name) + (f.held ? ' · ' + f.held : ''); };
   img.src = base + 'thumb/' + f.id; img.alt = ''; img.loading = 'lazy';
   name.textContent = f.file; name.title = f.file;
   b.append(img, state, name);
@@ -63,7 +63,7 @@ $('finish').onclick = async () => {
     $('note').textContent = `${hide.size} hidden. Go back to your AI agent.`;
   } catch (e) { $('note').textContent = 'Not saved. The page has stopped: ask your agent to start the check again.'; }
 };
-fetch(base + 'state').then(r => r.json()).then(d => { files = d; show(); })
+fetch(base + 'state').then(r => r.json()).then(d => { files = d; for (const f of d) if (f.held) hide.add(f.id); show(); })
   .catch(() => { $('note').textContent = 'The files did not load. Reload this page.'; });
 </script>
 </body>

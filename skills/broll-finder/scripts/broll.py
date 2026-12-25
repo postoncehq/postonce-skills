@@ -48,8 +48,11 @@ APPS = {
     "messenger": r"messenger|received_\d+", "instagram": r"instagram", "tiktok": r"tiktok|musically",
     "signal": r"(?<![a-z])signal(?![a-z])", "viber": r"viber", "facebook": r"facebook|fb_img",
 }
-SCAN_REASONS = {"excluded", "outside dates", "no reliable date", "private name", "screen capture",
-                "too short", "duplicate file", "unreadable", "cloud only", "unsupported"}
+# Scenes a Mac can recognise by itself. They are held back, not dropped: a pool can be a holiday.
+HOLD = {"bed", "bedroom", "bedding", "pillow", "crib", "bath", "bathroom", "bathroom_room", "bathrobe", "shower",
+        "toilet_seat", "swimsuit", "swimming", "pool", "sunbathing", "credit_card", "passport"}
+PEOPLE = {"people", "adult", "child", "baby"}
+PRIVATE_REASONS = ("private", "hidden by the person")
 # Sheets are about 1320 x 1500 pixels. Models count image tokens differently, so give a range.
 TOKENS_PER_SHEET = (1500, 3000)
 BEATS = ("before", "struggle", "turning point", "win", "after")  # where in a story a clip fits
@@ -57,6 +60,7 @@ ENERGY = ("low", "medium", "high")
 SHOTS = ("close", "medium", "wide", "pov", "screen")
 SHEET_W, SHEET_H, BAR = 1320, 1500, 16
 CELLS = {"tall": (132, 234), "wide": (264, 148), "square": (188, 188)}
+SMALL = {"tall": (72, 126), "wide": (144, 80), "square": (102, 102)}  # for the blurred first look
 
 
 class Stop(Exception):
@@ -175,7 +179,7 @@ class Project:
               id integer primary key, path text unique, source text, rel text, kind text, size int, mtime real,
               quick text, duration real, w int, h int, fps real, hdr text, orient int default 1,
               date text, date_from text, status text, reason text, frames text, hashes text,
-              checked int default 0, mode text default 'find');
+              checked int default 0, mode text default 'find', taken text);
             create index if not exists files_status on files(status);
             create index if not exists files_quick on files(quick);
             create table if not exists sheets(name text primary key, ids text, reviewed int default 0);
@@ -183,6 +187,10 @@ class Project:
               id integer primary key, file int, start real, stop real, data text, unique(file, start, stop));
             create table if not exists settings(key text primary key, value text);
         """)
+        have = {r[1] for r in self.db.execute("pragma table_info(files)")}
+        for col, kind in (("checked", "int default 0"), ("mode", "text default 'find'"), ("taken", "text")):
+            if col not in have:  # a project made by an earlier version
+                self.db.execute(f"alter table files add column {col} {kind}")
 
     def path(self, *parts):
         return os.path.join(self.home, *parts)
@@ -245,8 +253,12 @@ def exif(path):
                     orient = val
         except struct.error:
             pass
-    m = re.search(rb"((?:19|20)\d\d):(\d\d):(\d\d) \d\d:\d\d:\d\d", head)
-    return orient, valid_date(*[x.decode() for x in m.groups()]) if m else None
+    m = re.search(rb"((?:19|20)\d\d):(\d\d):(\d\d) (\d\d:\d\d):\d\d", head)
+    if not m:
+        return orient, None
+    y, mo, d, clock_time = [x.decode() for x in m.groups()]
+    day = valid_date(y, mo, d)
+    return orient, f"{day}T{clock_time}" if day else None
 
 
 def valid_date(y, m, d):
@@ -260,7 +272,8 @@ def name_date(name):
     for m in re.finditer(r"(?<!\d)((?:19|20)\d\d)[-_.]?(\d\d)[-_.]?(\d\d)(?=\D|\d{6}|$)", name):
         d = valid_date(*m.groups())
         if d and d <= dt.date.today().isoformat():
-            return d
+            t = re.match(r"[-_ T]*([01]\d|2[0-3])[-_.:]?([0-5]\d)[-_.:]?[0-5]\d(?!\d)", name[m.end():])
+            return f"{d}T{t.group(1)}:{t.group(2)}" if t else d
     return None
 
 
@@ -288,11 +301,11 @@ def probe(path, kind):
         tags = {k.lower(): v for k, v in {**s.get("tags", {}), **q["format"].get("tags", {})}.items()}
         local, utc = tags.get("com.apple.quicktime.creationdate", ""), tags.get("creation_time", "")
         if re.match(r"\d{4}-\d\d-\d\d", local):
-            date = local[:10]
+            date = local[:16]
         elif re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d", utc):
             try:
                 stamp = dt.datetime.strptime(utc[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
-                date = stamp.astimezone().date().isoformat() if stamp.year > 1990 else None
+                date = stamp.astimezone().strftime("%Y-%m-%dT%H:%M") if stamp.year > 1990 else None
             except (ValueError, OverflowError):
                 date = None
     if date:
@@ -307,7 +320,8 @@ def probe(path, kind):
     except (ValueError, ZeroDivisionError):
         fps = 0
     dur = 0 if kind == "photo" else float(s.get("duration") or q["format"].get("duration") or 0)
-    r = dict(w=w, h=h, duration=dur, fps=fps, hdr=hdr, orient=orient, date=date, date_from=date_from)
+    r = dict(w=w, h=h, duration=dur, fps=fps, hdr=hdr, orient=orient, date=date and date[:10], taken=date,
+             date_from=date_from)
     if dovi == 5:  # its base picture has no standard colours, so it would come out green and purple
         r["error"] = "unsupported"
     elif kind == "video" and dur < MIN_SECONDS:
@@ -470,23 +484,24 @@ def cmd_scan(pr, a):
         for x, q in each(look, fresh, workers() * 2):
             p, root, rel, kind, st = x
             if not q.get("date"):
-                q["date"] = name_date(os.path.basename(p))
-                q["date_from"] = "name" if q["date"] else "file"
-                q["date"] = q["date"] or dt.date.fromtimestamp(st.st_mtime).isoformat()
+                q["taken"] = name_date(os.path.basename(p))
+                q["date_from"] = "name" if q["taken"] else "file"
+                q["date"] = (q["taken"] or "")[:10] or dt.date.fromtimestamp(st.st_mtime).isoformat()
             why = q.get("error") or date_block(q, rules)
             if not why:
-                twin = pr.db.execute("select id from files where quick=? and path<>? and status<>'skipped'",
-                                     (q["quick"], p)).fetchone()
-                why = "duplicate file" if twin else None
+                twin = pr.db.execute("select id from files where quick=? and path<>? and (status<>'skipped' or "
+                                     "reason in (?,?))", (q["quick"], p, *PRIVATE_REASONS)).fetchone()
+                why = "duplicate file" if twin else "same evening as a private clip" if any(
+                    near(q.get("taken"), t) for t in pr.get("private_times", [])) else None
             pr.db.execute("""insert into files(path,source,rel,kind,size,mtime,quick,duration,w,h,fps,hdr,orient,
-                date,date_from,status,reason,mode) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                date,date_from,status,reason,mode,taken) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 on conflict(path) do update set size=excluded.size,mtime=excluded.mtime,quick=excluded.quick,
                 duration=excluded.duration,w=excluded.w,h=excluded.h,fps=excluded.fps,hdr=excluded.hdr,
                 orient=excluded.orient,date=excluded.date,date_from=excluded.date_from,status=excluded.status,
-                reason=excluded.reason,mode=excluded.mode""",
+                reason=excluded.reason,mode=excluded.mode,taken=excluded.taken""",
                 (p, root, rel, kind, st.st_size, st.st_mtime, q.get("quick"), q.get("duration"), q.get("w"),
                  q.get("h"), q.get("fps"), q.get("hdr"), q.get("orient", 1), q["date"], q["date_from"],
-                 "skipped" if why else "new", why, mode))
+                 "skipped" if why else "new", why, mode, q.get("taken")))
             done += 1
             if done % 50 == 0:
                 pr.db.commit()
@@ -515,7 +530,8 @@ def leave_out(pr, fid, why):
             if os.path.exists(p):
                 os.remove(p)
             pr.db.execute("delete from sheets where name=?", (s["name"],))
-            pr.db.executemany("update files set status='new' where id=? and status='sheet'", [(i,) for i in ids])
+            pr.db.executemany("update files set status=case when status='sheet' then 'new' else 'ready' end "
+                              "where id=? and status in ('sheet','blur','clear')", [(i,) for i in ids])
     pr.mark(fid, "skipped", why)
     pr.db.commit()
     path = pr.file(fid)["path"]
@@ -545,6 +561,44 @@ def cmd_exclude(pr, a):
         leave_out(pr, pr.file(file_id(i))["id"], "excluded")
         n += 1
     say(f"Left out {n} more files. Rules now: {pats or 'no names'}; dates {rules}.")
+
+
+def near(a, b):
+    """Filmed within 6 hours of each other, or on the same day when a time is unknown."""
+    if not a or not b:
+        return False
+    if len(a) > 10 and len(b) > 10:
+        return abs(dt.datetime.fromisoformat(a) - dt.datetime.fromisoformat(b)) <= dt.timedelta(hours=6)
+    return a[:10] == b[:10]
+
+
+def leave_out_private(pr, ids):
+    """Leave out private files, every copy of them, and everything filmed around the same time."""
+    kept = {r["id"] for r in moment_rows(pr) if pr.choices().get(f"m{r['mid']}", {}).get("keep")}
+    times = pr.get("private_times", [])
+    found = [pr.file(i) for i in ids]
+    for r in found:
+        leave_out(pr, r["id"], "private")
+        if r["taken"]:
+            times.append(r["taken"])
+    pr.set("private_times", sorted(set(times)))
+    around = copies = 0
+    for r in pr.db.execute("select * from files where status<>'skipped'").fetchall():
+        if any(alike(r, p) for p in found):
+            leave_out(pr, r["id"], "private")
+            copies += 1
+        elif r["id"] not in kept and any(near(r["taken"], p["taken"]) for p in found):
+            leave_out(pr, r["id"], "same evening as a private clip")
+            around += 1
+    if found:
+        say(f"Left out {len(found)} private files, {copies} copies and {around} files filmed within 6 hours of them. "
+            "Tell the person how many, not what they showed. `restore` brings back any they want.")
+        if any(not r["taken"] for r in found):
+            say("  Some have no recording time, so others from that evening could not be found. Ask the person.")
+
+
+def cmd_private(pr, a):
+    leave_out_private(pr, [file_id(i) for i in a.id])
 
 
 def cmd_restore(pr, a):
@@ -647,8 +701,9 @@ def shape(r):
     return "tall" if x < .85 else "wide" if x > 1.18 else "square"
 
 
-def grab(pr, r, t, cell, src=None, orient=1):
-    """One still as raw pixels, plus 17 x 8 numbers used to spot blur, darkness and copies."""
+def grab(pr, r, t, cell, src=None, orient=1, large=None):
+    """One still as raw pixels, plus 17 x 8 numbers used to spot blur, darkness and copies.
+    With large, also writes a bigger picture there for the scene check, which misses too much in tiny ones."""
     w, h = cell
     turn = TURN.get(orient, "")
     seek = [] if r["kind"] == "photo" else ["-ss", f"{t:.3f}"]
@@ -656,13 +711,15 @@ def grab(pr, r, t, cell, src=None, orient=1):
     flags = ["-noautorotate"] if r["kind"] == "photo" else []
     edge = "0 -1 0 -1 4 -1 0 -1 0"
     graph = (f"[0:v:0]{colour(pr, r)}{turn + ',' if turn else ''}scale=iw*sar:ih,setsar=1,"
-             "scale=480:480:force_original_aspect_ratio=decrease,format=gbrp,split=3[a][b][c];"
+             f"scale=480:480:force_original_aspect_ratio=decrease,format=gbrp,split={4 if large else 3}[a][b][c]"
+             f"{'[d];[d]format=bgr24[large];' if large else ';'}"
              f"[a]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=rgb24[pic];"
              f"[b]convolution='{edge}:{edge}:{edge}',scale=8:8:flags=area[edges];"
              f"[c]scale=9:8:flags=area[tiny];[edges][tiny]hstack,pad={w}:8,format=rgb24[nums];"
-             "[pic][nums]vstack")
+             "[pic][nums]vstack[out]")
     out, err = decode(r, ["-threads", "2", *flags, *seek, "-i", src or r["path"]],
-                      ["-filter_complex", graph, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], pr.home)
+                      ["-filter_complex", graph, *(["-map", "[large]", "-frames:v", "1", large] if large else []),
+                       "-map", "[out]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], pr.home)
     size = w * h * 3
     if err or len(out) != size + w * 24:
         return None
@@ -673,7 +730,7 @@ def grab(pr, r, t, cell, src=None, orient=1):
     for row in tiny:
         for x in range(8):
             bits = bits * 2 + (row[x] > row[x + 1] + .5)
-    return dict(t=t, pic=pic, sharp=max(max(row[:8]) for row in grey), light=sum(map(sum, tiny)) / 72, bright=max(map(max, tiny)),
+    return dict(t=t, large=large, pic=pic, sharp=max(max(row[:8]) for row in grey), light=sum(map(sum, tiny)) / 72, bright=max(map(max, tiny)),
                 hash=bits)
 
 
@@ -697,16 +754,47 @@ def changed(a, b):
     return sum(abs(x - y) > 24 for x, y in zip(a, b)) > len(a) * .002
 
 
+def scene_reason(labels, light):
+    """Why one still should be held back for the person, or None. labels: {name: confidence}"""
+    hit = sorted(HOLD & set(labels))
+    if hit:
+        return "maybe private: " + hit[0].replace("_", " ")
+    return "maybe private: people in the dark" if PEOPLE & set(labels) and light < 60 else None
+
+
+def can_name_scenes():
+    return sys.platform == "darwin" and bool(shutil.which("osascript"))
+
+
+def scene_check(frames):
+    """On a Mac, name the scenes on this computer before any AI sees them. Returns a reason to hold, or None."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenes.js")
+    out, err = run(["osascript", "-l", "JavaScript", script, *[g["large"] for g in frames]])
+    lines = out.decode("utf-8", "replace").strip().splitlines()
+    if err or len(lines) != len(frames) or any(not x.startswith("ok") for x in lines):
+        return "not checked for private scenes"  # when in doubt, the person looks first
+    for line, g in zip(lines, frames):
+        why = scene_reason(dict(x.rsplit(":", 1) for x in line.split()[1:]), g["light"])
+        if why:
+            return why
+    return None
+
+
 def make_stills(pr, r, every, most):
-    """Returns (frames worth showing, all hashes, reason to skip)."""
-    cell = CELLS[shape(r)]
-    if r["kind"] == "photo":
-        with tempfile.TemporaryDirectory() as tmp:
+    """Returns (frames worth showing, all hashes, reason to skip, reason to hold back)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cell, name = CELLS[shape(r)], can_name_scenes() and r["reason"] != "restored"
+        large = lambda i: os.path.join(tmp, f"{i}.bmp") if name else None
+        if r["kind"] == "photo":
             src, orient = photo_input(r, tmp)
-            got = [grab(pr, r, 0, cell, src, orient)]
-    else:
-        got = [grab(pr, r, t, cell) for t in sample_times(r["duration"], every, most)]
-    got = [g for g in got if g]
+            got = [grab(pr, r, 0, cell, src, orient, large(0))]
+        else:
+            got = [grab(pr, r, t, cell, large=large(i)) for i, t in enumerate(sample_times(r["duration"], every, most))]
+        show, hashes, why = choose_stills(r, [g for g in got if g])
+        return show, hashes, why, scene_check(show) if name and not why else None
+
+
+def choose_stills(r, got):
     if not got:
         return [], [], "unreadable"
     if r["mode"] == "label":  # somebody already chose these clips, so none is dropped for its looks
@@ -727,22 +815,25 @@ def make_stills(pr, r, every, most):
     return show, [g["hash"] for g in got], None
 
 
+def alike(a, b):
+    """Do two checked files show the same thing, such as a chat app's smaller copy?"""
+    if a["id"] == b["id"] or a["kind"] != b["kind"] or not a["hashes"] or not b["hashes"] or shape(a) != shape(b):
+        return False
+    if a["date"] != b["date"] if a["kind"] == "photo" else abs(a["duration"] - b["duration"]) > .3:
+        return False
+    x, y = json.loads(a["hashes"]), json.loads(b["hashes"])
+    gaps = [apart(int(i), int(j)) for i, j in zip(x, y)]
+    return len(x) == len(y) and sum(gaps) / len(gaps) <= 4 and max(gaps) <= 9
+
+
 def twin_of(pr, r, hashes):
-    """An already checked file that shows the same thing, such as a chat app's smaller copy."""
-    if r["kind"] == "photo":
-        rows = pr.db.execute("select * from files where kind='photo' and date=? and id<>? and status<>'skipped' "
-                             "and hashes is not null", (r["date"], r["id"]))
-    else:
-        rows = pr.db.execute("select * from files where kind='video' and duration between ? and ? and id<>? "
-                             "and status<>'skipped' and hashes is not null",
-                             (r["duration"] - .3, r["duration"] + .3, r["id"]))
-    for o in rows:
-        h = [int(x) for x in json.loads(o["hashes"])]
-        if len(h) == len(hashes) and shape(o) == shape(r):
-            gaps = [apart(a, b) for a, b in zip(h, hashes)]
-            if sum(gaps) / len(gaps) <= 4 and max(gaps) <= 9:
-                return o
-    return None
+    """A file that was already used, or left out as private, and shows the same thing as this one."""
+    me = {**dict(r), "hashes": json.dumps([str(h) for h in hashes])}
+    where = ("date=?", (r["date"],)) if r["kind"] == "photo" else (
+        "duration between ? and ?", (r["duration"] - .3, r["duration"] + .3))
+    return next((o for o in pr.db.execute(
+        f"select * from files where kind=? and {where[0]} and hashes is not null and (status<>'skipped' or "
+        "reason in (?,?)) order by status<>'skipped'", (r["kind"], *where[1], *PRIVATE_REASONS)) if alike(me, o)), None)
 
 
 def cmd_stills(pr, a):
@@ -758,24 +849,28 @@ def cmd_stills(pr, a):
             return r, None
         try:
             if not os.path.exists(r["path"]):
-                return r, ([], [], "missing")
+                return r, ([], [], "missing", None)
             return r, make_stills(pr, r, a.every, a.max_per_video)
         except OSError:
-            return r, ([], [], "unreadable")
+            return r, ([], [], "unreadable", None)
 
     if rows:
         for r, res in each(work, rows, workers()):
             if res is None:
                 continue
-            show, hashes, why = res
+            show, hashes, why, hold = res
             done += 1
             frames += len(hashes)
             if why == "missing":  # a drive may be unplugged; try again next time
                 say(f"  {label(r)} is not reachable. Is the drive connected?")
                 continue
-            if not why and r["reason"] != "restored" and r["mode"] == "find":
+            if not why and r["reason"] != "restored":
                 o = twin_of(pr, r, hashes)
-                if o and o["status"] == "ready" and r["w"] * r["h"] > o["w"] * o["h"]:
+                if o and o["reason"] in PRIVATE_REASONS:
+                    why = "private"
+                elif r["mode"] == "label":
+                    pass
+                elif o and o["status"] == "ready" and r["w"] * r["h"] > o["w"] * o["h"]:
                     pr.mark(o["id"], "skipped", "looks the same as another")  # keep the better copy
                 elif o:
                     why = "looks the same as another"
@@ -783,8 +878,9 @@ def cmd_stills(pr, a):
                 pr.mark(r["id"], "skipped", why)
             else:
                 write_atomic(pr.cells(r["id"]), zlib.compress(b"".join(g["pic"] for g in show), 1))
-                pr.db.execute("update files set status='ready', frames=?, hashes=? where id=?",
-                              (json.dumps([g["t"] for g in show]), json.dumps([str(h) for h in hashes]), r["id"]))
+                pr.db.execute("update files set status=?, reason=coalesce(?,reason), frames=?, hashes=? where id=?",
+                              ("held" if hold else "ready", hold, json.dumps([g["t"] for g in show]),
+                               json.dumps([str(h) for h in hashes]), r["id"]))
             pr.db.commit()  # after every file, so stopping loses nothing
             if done % 50 == 0:
                 say(f"  {done} of {len(rows)}")
@@ -812,6 +908,23 @@ def stamp(buf, width, x, y, text, ink):
                         i = ((y + ry * 2 + dy) * width + x + rx * 2) * 3
                         buf[i:i + 6] = ink * 2
         x += 12
+
+
+def blurred(pic, cell, small):
+    """A small copy made of large blocks: enough to tell a beach from a bedroom, not who is there."""
+    (w, h), (sw, sh) = cell, small
+    nx, ny = sw // 4, sh // 4
+    blocks = []
+    for by in range(ny):
+        ys = range(by * h // ny, max(by * h // ny + 1, (by + 1) * h // ny), 2)
+        row = []
+        for bx in range(nx):
+            x0, x1 = bx * w // nx * 3, max(bx * w // nx + 1, (bx + 1) * w // nx) * 3
+            part = b"".join(pic[y * w * 3 + x0:y * w * 3 + x1] for y in ys)
+            n = len(part) // 3
+            row.append(bytes(sum(part[c::3]) // n for c in range(3)))
+        blocks.append(row)
+    return b"".join(blocks[y * ny // sh][x * nx // sw] for y in range(sh) for x in range(sw))
 
 
 def save_sheet(path, frames, cell, width=SHEET_W):
@@ -853,56 +966,95 @@ def load_cells(pr, r):
 
 def cmd_sheets(pr, a):
     pr.need_consent()
-    ready = pr.db.execute("select * from files where status='ready' order by id").fetchall()
+    ready = pr.db.execute("select * from files where status in ('ready','clear') order by id").fetchall()
     if any(r["kind"] == "photo" and not r["checked"] for r in ready) and not a.photos_unchecked:
         ready = [r for r in ready if r["kind"] == "video" or r["checked"]]
         say("Photos are held back until the person has used the `check` page, because photos often include "
             "ID documents and bank cards. Only pass --photos-unchecked if they said to skip that.")
-    made = []
+    # Files nobody has looked at yet go on blurred sheets first. Only cleared ones are shown clearly.
+    fresh = [r for r in ready if r["status"] == "ready" and not r["checked"]]
+    blur = lay_out(pr, fresh, True)
+    clear = lay_out(pr, [r for r in ready if r["status"] == "clear" or r["checked"]], False)
+    say(f"Made {blur} blurred sheets and {clear} clear ones.")
+    held = pr.count("status='held'")
+    if held:
+        say(f"{held} files are held back as maybe private. `check` lets the person show them to you.")
+    next_sheets(pr)
+
+
+def lay_out(pr, files, blur):
+    """Fill sheets with stills, one shape at a time. Returns how many sheets were made."""
+    prefix, made = ("blur" if blur else "sheet"), 0
     for form, cell in CELLS.items():
-        rows = [r for r in ready if shape(r) == form]
-        room = (SHEET_W // cell[0]) * (SHEET_H // (cell[1] + BAR))
-        page, ids = [], []
+        rows, out = [r for r in files if shape(r) == form], SMALL[form] if blur else cell
+        room = (SHEET_W // out[0]) * (SHEET_H // (out[1] + BAR))
+        page_of, ids = [], []
 
         def flush():
-            if not page:
+            nonlocal made
+            if not page_of:
                 return
-            last = pr.db.execute("select max(name) from sheets").fetchone()[0]
-            n = max(pr.get("last_sheet", 0), int(last[6:]) if last else 0) + 1
-            name = f"sheet-{n:05d}"
-            save_sheet(pr.path("sheets", name + ".jpg"), page, cell)
+            n = pr.get("last_" + prefix, 0) + 1
+            name = f"{prefix}-{n:05d}"
+            save_sheet(pr.path("sheets", name + ".jpg"), page_of, out)
             pr.db.execute("insert into sheets(name,ids) values(?,?)", (name, json.dumps(sorted(set(ids)))))
-            pr.set("last_sheet", n)
-            made.append(name)
-            page.clear()
+            pr.set("last_" + prefix, n)
+            made += 1
+            page_of.clear()
             ids.clear()
 
         for g, r in enumerate(rows):
             pics = list(zip(load_cells(pr, r), json.loads(r["frames"])))
-            if page and len(page) + len(pics) > room:  # keep each file on one sheet where it fits
+            if page_of and len(page_of) + len(pics) > room:  # keep each file on one sheet where it fits
                 flush()
-                pr.db.commit()
             while pics:
-                part, pics = pics[:room - len(page)], pics[room - len(page):]
+                part, pics = pics[:room - len(page_of)], pics[room - len(page_of):]
                 for pic, t in part:
-                    text = label(r) + ("" if r["kind"] == "photo" else " " + clock(t))
-                    page.append((pic, text[:cell[0] // 12], g))
+                    text = label(r) + ("" if blur or r["kind"] == "photo" else " " + clock(t))
+                    page_of.append((blurred(pic, cell, out) if blur else pic, text[:out[0] // 12], g))
                 ids.append(r["id"])
                 if pics:
                     flush()
-            pr.db.execute("update files set status='sheet' where id=?", (r["id"],))
+            pr.db.execute("update files set status=? where id=?", (prefix, r["id"]))
         flush()
         pr.db.commit()
-        for r in rows:
-            pr.drop_cells(r["id"])
-    say(f"Made {len(made)} sheets.")
+        if not blur:
+            for r in rows:
+                pr.drop_cells(r["id"])
+    return made
+
+
+def cmd_screen(pr, a):
+    """Say which files on the blurred sheets look private. The rest may then be shown clearly."""
+    names, ids = [x.replace(".jpg", "") for x in a.sheet], set()
+    for name in names:
+        row = pr.db.execute("select * from sheets where name=? and reviewed=0", (name,)).fetchone()
+        if not row or not name.startswith("blur-"):
+            raise Stop(f"{name} is not a blurred sheet waiting to be looked at.")
+        ids |= set(json.loads(row["ids"]))
+    private, unsure = [{file_id(x) for x in v or []} for v in (a.private, a.unsure)]
+    if (private | unsure) - ids:
+        raise Stop("These are not on the sheets you named: " + ", ".join(map(str, sorted((private | unsure) - ids))))
+    pr.db.executemany("update sheets set reviewed=1 where name=?", [(n,) for n in names])
+    waiting = {i for (x,) in pr.db.execute("select ids from sheets where reviewed=0 and name like 'blur-%'")
+               for i in json.loads(x)}  # a long video can cover several sheets: all of them must be fine
+    for i in ids - private - unsure - waiting:
+        pr.db.execute("update files set status='clear' where id=? and status='blur'", (i,))
+    for i in unsure:
+        pr.mark(i, "held", "maybe private")
+    pr.db.commit()
+    leave_out_private(pr, sorted(private))
+    ok = pr.count("status='clear'")
+    say(f"{ok} files are ready for clear sheets. Run `sheets`." if not waiting else
+        "Look at the other blurred sheets too.")
     next_sheets(pr)
 
 
 def next_sheets(pr, most=5):
     rows = pr.db.execute("select name from sheets where reviewed=0 order by name").fetchall()
+    rows = [r for r in rows if r["name"].startswith("blur-")] or rows
     if rows:
-        say(f"{len(rows)} sheets to look at. Next:")
+        say(f"{len(rows)} {'blurred ' if rows[0]['name'].startswith('blur-') else ''}sheets to look at. Next:")
         for r in rows[:most]:
             say("  " + pr.path("sheets", r["name"] + ".jpg"))
     return len(rows)
@@ -912,8 +1064,9 @@ def cmd_strip(pr, a):
     """A closer look at one stretch, to find the second where the movement starts."""
     pr.need_consent()
     r = pr.file(file_id(a.id))
-    if r["status"] == "skipped":
-        raise Stop(f"{label(r)} was left out ({r['reason']}).")
+    if r["status"] != "sheet":
+        raise Stop(f"{label(r)} was left out ({r['reason']})." if r["status"] == "skipped" else
+                   f"{label(r)} has not been cleared to be shown yet. Use `sheets` and `screen` first.")
     if r["kind"] == "photo":
         raise Stop("Photos have no timeline.")
     start, stop = max(0, a.start), min(a.to, r["duration"])
@@ -943,13 +1096,16 @@ def cmd_moments(pr, a):
     rows, ready, problems = [], {}, []
     names = [str(s).replace(".jpg", "") for s in d.get("sheets", [])]
     for s in names:
-        if not pr.db.execute("select 1 from sheets where name=?", (s,)).fetchone():
+        if s.startswith("blur-"):
+            problems.append(f"{s} is a blurred sheet; use `screen` for it")
+        elif not pr.db.execute("select 1 from sheets where name=?", (s,)).fetchone():
             problems.append(f"unknown sheet {s}")
     for n, m in enumerate(d.get("moments", []), 1):
         try:
             r = pr.file(file_id(m["id"]))
-            if r["status"] == "skipped":
-                raise Stop(f"file was left out ({r['reason']})")
+            if r["status"] != "sheet":
+                raise Stop(f"file was left out ({r['reason']})" if r["status"] == "skipped" else
+                           "file has not been shown on a clear sheet yet")
             keep = check_labels(m)
             if r["kind"] == "photo":
                 t0 = t1 = 0
@@ -1296,12 +1452,13 @@ def bitmap(w, h, rgb):
 
 
 def cmd_check(pr, a):
-    rows = {r["id"]: dict(r) for r in pr.db.execute("select * from files where status='ready' order by kind, id")}
+    rows = {r["id"]: dict(r) for r in pr.db.execute(
+        "select * from files where status in ('held','ready','blur','clear') order by status<>'held', kind, id")}
     if not rows:
         raise Stop("Nothing to check. Run `stills` first.")
 
     def state(_):
-        return json.dumps([{"id": i, "name": label(r), "file": r["rel"], "date": r["date"]}
+        return json.dumps([{"id": i, "name": label(r), "file": r["rel"], "held": r["reason"] if r["status"] == "held" else ""}
                            for i, r in rows.items()]).encode(), "application/json"
 
     def thumb(i):
@@ -1329,6 +1486,16 @@ def cmd_check(pr, a):
         raise Stop("The check was closed before Finish, so nothing changed.")
     for i in hidden:
         leave_out(pr, i, "hidden by the person")
+        for r in [r for r in rows.values() if r["id"] not in hidden and alike(r, rows[i])]:
+            leave_out(pr, r["id"], "hidden by the person")  # another copy of the same thing
+    # Whatever the person saw and left visible may be shown clearly.
+    pr.db.executemany("update files set status='ready', reason=null where id=? and status in ('held','blur','clear')",
+                      [(i,) for i in rows if i not in hidden])
+    for s in pr.db.execute("select * from sheets where reviewed=0 and name like 'blur-%'").fetchall():
+        p = pr.path("sheets", s["name"] + ".jpg")
+        if os.path.exists(p):
+            os.remove(p)
+        pr.db.execute("delete from sheets where name=?", (s["name"],))
     pr.db.executemany("update files set checked=1 where id=?", [(i,) for i in rows])  # later batches need their own
     pr.db.commit()
     say(f"Hid {len(hidden)} of {len(rows)} files. They will not be shown to the AI.")
@@ -1629,7 +1796,8 @@ def cmd_find(pr, a):
 
 def show_status(pr):
     say("Files: " + ", ".join(f"{n} {name}" for name, n in (
-        ("waiting for stills", pr.count("status='new'")), ("with stills ready", pr.count("status='ready'")),
+        ("waiting for stills", pr.count("status='new'")), ("with stills ready", pr.count("status in ('ready','blur','clear')")),
+        ("held back for the person", pr.count("status='held'")),
         ("on sheets", pr.count("status='sheet'")), ("left out", pr.count("status='skipped'")))))
     for r in pr.db.execute("select reason, count(*) n from files where status='skipped' group by reason order by n desc"):
         say(f"  left out: {r['n']} {r['reason']}")
@@ -1645,7 +1813,8 @@ def show_estimate(pr, every=2.0, most=0):
         stills += n
         new += n if r["status"] == "new" else 0
         load[shape(r)] += n
-    sheets = sum(math.ceil(n / room[k]) for k, n in load.items())
+    small = {k: (SHEET_W // w) * (SHEET_H // (h + BAR)) for k, (w, h) in SMALL.items()}
+    sheets = sum(math.ceil(n / room[k]) + math.ceil(n / small[k]) for k, n in load.items())
     rate = pr.get("seconds_per_still")
     mins = new * (rate or .25) / 60
     say(f"Estimate for {len(rows)} files, {sum(r['duration'] or 0 for r in rows) / 3600:.1f} hours of video:")
@@ -1665,8 +1834,10 @@ def cmd_status(pr, a):
     say(f"Agreed to show stills to the AI: {'yes' if pr.get('consent') else 'NOT YET'}")
     if pr.count("status in ('new','ready')"):
         show_estimate(pr)
-    step = ("look at the sheets above, then `moments`" if waiting else "`check` (optional), then `sheets`"
-            if pr.count("status='ready'") else "`stills`" if pr.count("status='new'") else
+    blur = pr.db.execute("select 1 from sheets where reviewed=0 and name like 'blur-%'").fetchone()
+    step = ("look at the blurred sheets above, then `screen`" if blur else
+            "look at the sheets above, then `moments`" if waiting else "`check` (optional), then `sheets`"
+            if pr.count("status in ('ready','clear')") else "`stills`" if pr.count("status='new'") else
             "`pick`" if any("m%d" % r["mid"] not in c for r in ms) else "`cut`, then `find`" if ms else
             "`overview` and `find`" if libraries(pr) else "`scan`")
     say("Next: " + step)
@@ -1678,7 +1849,8 @@ def cmd_list(pr, a):
         if a.reason and a.reason != r["reason"]:
             continue
         # A private file's name can say a lot, so it is only printed when asked for.
-        hide = r["reason"] in ("private name", "excluded", "hidden by the person") and not a.names
+        hide = r["reason"] in ("private name", "excluded", "hidden by the person", "private",
+                               "same evening as a private clip") and not a.names
         say(f"{label(r)}\t{r['status']}\t{r['reason'] or ''}\t{r['date']}\t{(r['duration'] or 0):.1f}s\t"
             + ("(name hidden)" if hide else r["rel"]))
 
@@ -1700,7 +1872,8 @@ def cmd_doctor(pr, a):
     enc = run([tool("ffmpeg"), "-hide_banner", "-encoders"])[0]
     if b"libx264" not in enc:
         raise Stop("This ffmpeg cannot write H.264 (no libx264). Install the full build.")
-    say(f"python: {sys.version.split()[0]}\nHEIC photos: {'yes' if heic_tool() else 'no (will be left out)'}\nReady.")
+    say(f"python: {sys.version.split()[0]}\nHEIC photos: {'yes' if heic_tool() else 'no (will be left out)'}\n"
+        f"private scenes spotted on this computer: {'yes' if can_name_scenes() else 'no (Mac only)'}\nReady.")
 
 
 def main():
@@ -1745,6 +1918,12 @@ def main():
     s.add_argument("--open", action="store_true", help="open the browser")
     s = add("sheets", cmd_sheets, "put the stills on contact sheets for the AI")
     s.add_argument("--photos-unchecked", action="store_true")
+    s = add("screen", cmd_screen, "clear the blurred sheets: name the files that look private")
+    s.add_argument("sheet", nargs="+")
+    s.add_argument("--private", nargs="+", metavar="ID", help="leave out, with copies and the same evening")
+    s.add_argument("--unsure", nargs="+", metavar="ID", help="hold back until the person has looked")
+    s = add("private", cmd_private, "leave out private files, their copies and the same evening")
+    s.add_argument("id", nargs="+")
     s = add("strip", cmd_strip, "a closer look at part of one video")
     s.add_argument("id")
     s.add_argument("--from", dest="start", type=float, required=True)
