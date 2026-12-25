@@ -55,7 +55,7 @@ Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook 
 | [`hook-vault`](skills/hook-vault/SKILL.md) | Writes opening lines from 100 hook templates taken from real viral posts on TikTok, Reels, Shorts, LinkedIn and X. |
 | [`analyze-my-posts`](skills/analyze-my-posts/SKILL.md) | Finds which of your posts beat or missed your usual views, then discovers the hooks and formats behind them from your own posts, watching the videos when your agent can. |
 | [`viral-formats`](skills/viral-formats/SKILL.md) | Picks and scripts a video format from 49 formats ranked by how consistently they go viral, each with a real example. |
-| [`broll-finder`](skills/broll-finder/SKILL.md) | Finds B-roll in your own videos: point it at a folder, keep or reject each clip with the arrow keys, and get a labelled library you can search by script line. Runs on your computer with ffmpeg and Python, no PostOnce account needed. |
+| [`broll-finder`](skills/broll-finder/SKILL.md) | Finds and labels B-roll in your own videos: point it at a folder, keep or reject each clip with the arrow keys, and get a library sorted by subject and emotion that you can search by script line. Runs on your computer with ffmpeg and Python, no PostOnce account needed. |
 | [`postonce`](skills/postonce/SKILL.md) | The publishing workflow: pick accounts, upload media, schedule, set up automatic crossposting, confirm delivery and recover without duplicate posts. |
 
 ### Find B-roll in your own footage
@@ -64,7 +64,8 @@ Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook 
 You:    Find B-roll in /Volumes/Phone backup. Skip WhatsApp.
 Agent:  Used the broll-finder skill. It lists the videos, takes small stills on
         your computer and suggests moments. You press → to keep, ← to reject
-        and ↑ to undo. Kept clips are cut into a folder with plain names.
+        and ↑ to undo. Kept clips are cut into a folder with plain names,
+        each labelled with what it shows, the emotion and the lines it suits.
 You:    Find a clip for "nobody saw the work behind this".
 ```
 

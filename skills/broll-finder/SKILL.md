@@ -32,7 +32,10 @@ Tell the user this, in their language, before anything else:
 >
 > Is there anything I should leave out? You can name folders, apps (like WhatsApp or Snapchat) or dates. I already skip files that look like ID, bank cards, screenshots or private folders by their name, but I can't recognise those by their content until I see them. You can also check every file yourself on a private page before I look.
 
-Ask what the videos are usually about too, if you don't know. It helps you choose.
+Ask two more things if you don't know them:
+
+- **What they make videos about**, and whether the clips are for more than one account or brand. Each gets its own library.
+- **Whether chat and app folders are fine to search**, such as WhatsApp, Snapchat, Instagram and Downloads. Good moments often sit there, so ask instead of quietly skipping them.
 
 Record the answer only after a clear yes: `broll consent --agreed`.
 
@@ -45,7 +48,8 @@ broll scan "/path/to/folder" --exclude Family --exclude whatsapp --exclude-dates
 
 - `--exclude` takes a folder name, a file pattern such as `'*.avi'`, or an app. Apps it knows: whatsapp, snapchat, telegram, messenger, instagram, tiktok, signal, viber, facebook. An app's files can only be recognised by their name or folder, so say that.
 - `--after` and `--before` limit the dates. With any date rule on, files without a reliable date are left out.
-- Videos come first. Add `--photos` only if the user wants photos as well.
+- Videos come first. Add `--photos` when the user wants photos as proof, or for moments no video shows. Add `--screens` to include screenshots and screen recordings, for proof clips.
+- **Compare the counts** the scan prints with what the phone or app says it holds. Copied phone folders and photo lists are often incomplete, and files still in the cloud are left out. Tell the user if a lot is missing.
 - Rules are remembered. Add more at any time with `broll exclude`.
 
 The scan prints an estimate. **Tell the user the time and AI usage, and wait for a yes if it is more than about 10 sheets.** For a big archive, suggest one batch first; it gives real timings.
@@ -56,7 +60,7 @@ The scan prints an estimate. **Tell the user the time and AI usage, and wait for
 broll stills --batch 100 --minutes 1.5
 ```
 
-This happens on the computer; nothing is sent. It drops files that are dark, blurry, or the same as another. Run it again for the next batch. It saves after every file, so it can be stopped at any point.
+This happens on the computer; nothing is sent. It drops files that are dark, blurry, or the same as another. Run it again for the next batch. It covers whole videos, with a still at least every 5 seconds, and saves after every file, so it can be stopped at any point. Look at `broll list --skipped` now and then: if something useful was dropped, `broll restore v12` brings it back.
 
 Then offer the private check: `broll check --open` shows the user up to 4 stills from every file, and whatever they click is never shown to you. **Photos are held back until this is done**, because camera rolls often hold pictures of IDs and cards. Use `sheets --photos-unchecked` only if the user says to skip it.
 
@@ -66,12 +70,13 @@ Then offer the private check: `broll check --open` shows the user up to 4 stills
 
 Run `broll sheets`, then open each sheet it lists. Every still has a label: `v12 6.0` is second 6.0 of video 12.
 
-Read [references/choosing.md](references/choosing.md) once before the first sheet. In short: something is happening, or there is real emotion or a real place. Skip talking to the camera, screens and flat shots. **Search wide:** offer everything decent, because the user's taste is hard to guess.
+Read [references/choosing.md](references/choosing.md) once before the first sheet. In short: something is happening, or there is real emotion or a real place. Skip talking to the camera and flat shots. **Search wide:** offer everything decent, never hide a clip because you rate it low, and never drop a whole subject.
 
-For each moment you like, get a closer look and set `from` to the second the movement begins:
+**Every clip opens on movement.** Get a closer look, then go frame by frame where the action begins, and set `from` to that second:
 
 ```
 broll strip v12 --from 4 --to 9
+broll strip v12 --from 5 --to 6 --fps 15
 ```
 
 Save after every sheet or two, so nothing is lost. List every sheet you finished, including the ones with nothing on them:
@@ -88,7 +93,7 @@ broll moments - <<'JSON'
 JSON
 ```
 
-Photos have no `from` and `to`. Add `"rotate": 90` if a picture lies on its side. If your shell has no `<<`, save the JSON to a file and pass its path.
+Optional fields: `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. Add `"rotate": 90` if a picture lies on its side. If your shell has no `<<`, save the JSON to a file and pass its path.
 
 Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pick after each batch.
 
@@ -106,9 +111,11 @@ A page on their computer plays one clip at a time. **Right arrow keeps, left arr
 broll cut --library "/path/to/B-roll"
 ```
 
-Kept clips are copied out with plain names such as `travel-and-places/two-friends-jump-off-a-pier__excited__2024-07-20.mp4`, next to `catalog.json` and `catalog.csv`. Clips start on the movement, have no sound, carry no location data, and iPhone HDR is turned into normal colours.
+Kept clips are copied out with plain names such as `travel-and-places/two-friends-jump-off-a-pier__excited__2024-07-20.mp4`, next to `catalog.json` and `catalog.csv`. Clips have no sound and no location data, and iPhone HDR is turned into normal colours. Photos stay plain pictures; add any zoom in the edit.
 
-Options: `--spare 1` keeps an extra second at each end, `--sound` keeps the audio, `--vertical` crops to 9:16. They apply to clips cut in that run. Tell the user where the folder is and how many clips it holds. `broll clean` then deletes the stills and previews.
+**Each clip keeps up to 1.5 spare seconds at both ends**, so an editor can start earlier or run longer. `moments[0].from` in the catalog is where the movement starts: cut in there by default. Tell the user the spare seconds were not in the preview they approved.
+
+Options: `--spare 0` for clips with nothing extra, `--sound` keeps the audio, `--vertical` crops to 9:16. They apply to clips cut in that run. Tell the user where the folder is and how many clips it holds. `broll clean` then deletes the stills and previews.
 
 ## 7. Find a clip for a script line
 
@@ -116,14 +123,20 @@ Options: `--spare 1` keeps an extra second at each end, `--sound` keeps the audi
 broll find "I was scared to post my first video"
 ```
 
-This matches words, so it misses clips that mean the same in other words. If the results are weak, run `broll find --all` and judge by meaning.
+This matches words, so it misses clips that mean the same in other words. If the results are weak, run `broll find --all` and judge by meaning. Add `--library "Brand name"` when there are separate libraries.
 
-For each line, first decide whether it needs B-roll at all. Hooks, opinions and punchlines are often stronger on the speaker's face. Then check two things:
+Finding moments is generous; matching a line is strict. A clip must pass **both** checks:
 
-1. **The clip shows what the line says.** Prefer the literal picture over a symbol.
-2. **The emotion matches.** A line about fear needs real fear, not a smile.
+1. **It shows what the line says.** Literal beats symbolic: a line about packing orders needs someone packing orders, not a sunrise.
+2. **The emotion on the face or in the body matches.** A line about fear needs real fear, not a smile.
 
-Look at the clip itself before you suggest it. Offer up to 3 per line with the file and why it fits, and don't use one clip twice in a video. If nothing fits, say so and suggest what to film.
+Also check that the date fits the time the line is about. **Open the clip before you suggest it**; never go by its label alone. Use `proof` clips only when the line is about what they show, for 1 to 2 seconds with a zoom.
+
+Offer up to 3 per line with the file and why it fits, and don't use one clip twice in a video. **If nothing passes both checks, use no B-roll and stay on the speaker's face.** Hooks, opinions and punchlines are often stronger that way anyway.
+
+When the user rejects a clip for a line, remember it: `broll not-for "<file>" "<line>"`.
+
+If lines are left without a clip, search the footage that hasn't been looked at yet first. Only then list what is missing, as ideas to film.
 
 ## 8. Post it (optional)
 

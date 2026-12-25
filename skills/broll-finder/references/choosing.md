@@ -2,30 +2,42 @@
 
 ## Worth offering
 
-At least one of these is true:
+The best clips show **someone doing something in a real place, filmed by a camera set apart from them**, as if somebody were watching. Look for at least one of these:
 
-- **Something happens.** Someone does, makes, carries, opens, wins, drops or reacts to something.
+- **Something happens.** Someone makes, carries, opens, wins, drops or reacts to something.
 - **Real emotion shows** on a face or in a body: laughing, relief, nerves, exhaustion, pride.
 - **A real place** says where or when: a street, a workshop, an airport, a kitchen at night.
 
-Footage shot by someone else, or from a camera set down, often works better than a selfie. A clip doesn't have to be beautiful. A shaky clip of a real event beats a pretty shot where nothing happens.
+Every part of life counts, not only work: events, travel, family, friends, parties, fireworks, sport, the gym, wins and failures. A shaky clip of a real event beats a pretty shot where nothing happens.
+
+Quiet moments count too when the feeling is clear: sitting alone, staring out of a window, walking home in the rain. They are rare in most archives and hard to replace, so don't pass over them for lack of action.
 
 ## Leave out
 
-- Talking to the camera, including outtakes. These are takes, not B-roll. An event where someone presents or teaches is fine.
-- Screens, saved memes and videos made by other people.
+- Selfie-style talking to the camera, including outtakes, even with strong emotion. An event where someone presents or teaches is fine.
+- Props, symbols and acted scenes standing in for a feeling.
 - Flat shots: nothing moves, nobody reacts, the place says nothing.
+- Saved memes and videos made by other people.
 - Anything private, and people in distress. When unsure whether someone would mind, leave it out.
 
-## Search wide
+## Search wide, let the person choose
 
-People keep clips you would not expect and reject ones you were sure of. So offer everything that passes, in any mood and on any subject, and say no only to the clear misses. Don't score clips or hide the ones you find weaker. Long videos deserve care: one good moment can sit inside ten flat minutes, and stills in a long video are far apart. If a stretch looks promising, run `strip` on it.
+People keep clips you would not expect and reject ones you were sure of. A score from you does not predict their taste, so don't rate clips or hide the weaker ones. Say no only to the clear misses.
 
-Videos beat photos. Offer a photo when no video shows the same thing, or when it proves something.
+Never drop a whole subject, such as "training" or "family", because most of it looks alike. The best moment is often inside it.
+
+Go through long videos in short windows of about 5 seconds. One great moment can sit inside ten flat minutes. If a stretch looks promising, run `strip` on it.
+
+## Videos first
+
+Fill each round with videos. Offer a photo only as proof (a letter, an award, a first sale) or when no video shows that moment.
+
+**Proof clips** are a separate kind: dashboards, revenue, documents, screens. Mark them `"proof": true`. They are used only for a line about what they show, never as filler. They don't need movement, but they must be readable. Point out anything private on them, such as names or emails.
 
 ## Set the exact seconds
 
-- `from` is the first moment something is already moving. Never start on a still lead-in. Movement means a person acting or the camera travelling to a subject, not a shaking hand.
+- `from` is the first moment something is already moving: a person acting, or the camera swinging to them. No still lead-in. The cut adds spare seconds by itself, so don't add your own.
+- Find it by eye, frame by frame, with `strip --fps 15`. Don't trust a movement number: a shaking hand scores high with nothing happening, and people far away score low while they run.
 - `to` is where the action ends. Most clips are 2 to 6 seconds; the tool accepts 0.8 to 30.
 - One video can give several moments. Give each its own entry.
 
@@ -34,10 +46,13 @@ Videos beat photos. Offer a photo when no video shows the same thing, or when it
 | Field | How to fill it |
 |---|---|
 | `what` | One plain sentence on what is visible, up to about 10 words. It becomes the file name, so leave out private names. |
-| `bucket` | One subject folder. Reuse a small set, for example: Work, People and events, Travel and places, Sport, Food, Home, Wins, Hard days, Nature. |
+| `bucket` | The one main subject; it becomes the folder. |
+| `buckets` | Optional. Other subjects it also fits. |
 | `emotion` | One or two words for what shows. Use `calm` or `neutral` when little does. |
 | `good_for` | 2 to 4 kinds of script lines it suits, in the words a person would say: "nobody saw the work", not "perseverance". |
 | `not_for` | Optional. Lines it seems to suit but doesn't, such as smiling in a clip about fear. |
 | `people` | Optional. "none", "one person", "a group". Names only if the user gives them. |
 
-Judge emotion from several stills around the moment, never one.
+**Suggest the buckets from this person's own footage and topics.** After the first few sheets, propose 6 to 12 that fit their life, such as "Orders and stock" for a shop owner or "Matches" for an athlete, and agree on them before labelling the rest. Then keep to that list.
+
+Judge emotion from several stills around the moment, never one, and write down what is visible. Never guess who somebody is.

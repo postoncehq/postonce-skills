@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "..", "skills", "broll-finder", "scripts", "broll.py")
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(SCRIPT))
 import make_clips  # noqa: E402
 
 
@@ -129,6 +130,22 @@ class Sorting(Base):
         f = self.files()
         self.assertTrue(all(x["why"] for n, x in f.items() if n.startswith("trip")))
 
+    def test_long_videos_and_counts(self):
+        import broll
+        for dur in (4, 70, 600, 3600):
+            t = broll.sample_times(dur, 2)
+            self.assertLessEqual(max(b - a for a, b in zip(t, t[1:])), 5.01, "no gap over 5 s in a long video")
+            self.assertTrue(t[0] < 3 and t[-1] > dur - 3)
+        still = bytes(132 * 234 * 3)
+        far = bytearray(still)
+        for y in range(100, 112):  # somebody small and far away
+            far[(y * 132 + 60) * 3:(y * 132 + 66) * 3] = b"\xff" * 18
+        self.assertTrue(broll.changed(bytes(far), still))
+        self.assertFalse(broll.changed(still, still))
+        out = self.b("scan", self.src)
+        self.assertRegex(out, r"6 videos, 0 photos  trip")
+        self.assertIn("Photos are not included", out)
+
     def test_dates(self):
         self.b("scan", self.src, "--after", "2024-01-01", "--exclude-dates", "2024-06-01")
         f = self.files()
@@ -162,8 +179,11 @@ class Cutting(Base):
         self.assertEqual(len(self.catalog()), 6)
         self.assertEqual(len({x["file"] for x in self.catalog()}), 6)
         p = lambda d: os.path.join(lib, c[d]["file"])
-        self.assertEqual((c["A block crosses"]["source_from"], c["A block crosses"]["source_to"]), (3, 6))
-        self.assertGreater(min(rgb(p("A block crosses"), "40:40:40:300")), 240, "must open on the movement")
+        x = c["A block crosses"]
+        self.assertEqual((x["source_from"], round(x["source_to"], 1)), (1.5, 7), "1.5 s spare each side, inside the video")
+        self.assertEqual((x["moments"][0]["from"], x["moments"][0]["to"], x["kind"]), (1.5, 4.5, "broll"))
+        block = lambda t: grey(p("A block crosses"), t, "40:40:40:300", 1)[0]
+        self.assertTrue(block(1.3) < 240 < block(1.52), "moments.from must be where the movement starts")
         self.assertEqual((c["Red on top"]["width"], c["Red on top"]["height"]), (1080, 1920))
         r, g, b = rgb(p("Red on top"), "600:100:200:50")
         self.assertTrue(r > 200 and g < 40 and b < 40, (r, g, b))
@@ -183,6 +203,8 @@ class Cutting(Base):
         self.assertIn("No clip shares a word", self.b("find", "zebra"))
         self.assertEqual(len(self.b("find", "zebra", "--all").splitlines()), 6)
         self.assertIn("Cut 0 new", self.b("cut"))
+        self.b("not-for", x["file"], "nothing ever changes")
+        self.assertIn("nothing ever changes", self.b("find", "something changed", "--top", 1))
 
     def test_options_and_photo(self):
         f = self.ready("--photos")
@@ -192,17 +214,33 @@ class Cutting(Base):
                   self.moment(f[os.path.join("trip", "starts at 3.mp4")], 3, 5, "Wide"))
         self.keep(3)
         lib = os.path.join(self.tmp, "clips out")
-        self.b("cut", "--library", lib, "--spare", 1, "--sound", "--vertical")
+        self.b("cut", "--library", lib, "--spare", 0, "--sound", "--vertical")
         c = {x["description"]: x for x in self.catalog(lib)}
         a = c["A thing happens"]
-        self.assertEqual((a["source_from"], a["source_to"], a["movement_from"], a["movement_to"]), (1, 5, 1, 3))
+        self.assertEqual((a["source_from"], a["source_to"], a["moments"][0]["from"]), (2, 4, 0))
         self.assertEqual(len(info(os.path.join(lib, a["file"]))["streams"]), 2)
         self.assertEqual((c["Wide"]["width"], c["Wide"]["height"]), (1080, 1920))
         ph = c["Photo"]
         self.assertEqual((ph["width"], ph["height"]), (800, 600), "photo must be upright")
+        self.assertEqual((ph["kind"], ph["media"], ph["moments"]), ("photo", "photo", []))
         r, g, b = rgb(os.path.join(lib, ph["file"]), "600:60:100:20")
         self.assertTrue(r > 200 and g < 60 and b < 60, (r, g, b))
         self.assertIn("already has other files", self.b("cut", "--library", self.src, ok=False))
+
+    def test_proof_and_separate_libraries(self):
+        f = self.ready("--screens")
+        s = f["Screen Recording 2024-01-02.mp4"]
+        self.assertEqual(s["status"], "sheet", "screens are included when asked for")
+        self.save(self.moment(s, what="Sales page", proof=True, buckets=["Money"], library="My Shop"),
+                  self.moment(f["copy.mp4"], what="Bars", library="Gym page"))
+        self.keep(2)
+        self.b("cut")
+        root = os.path.join(self.home, "library")
+        shop, gym = self.catalog(os.path.join(root, "my-shop")), self.catalog(os.path.join(root, "gym-page"))
+        self.assertEqual([(c["kind"], c["buckets"]) for c in shop], [("proof", ["Tests", "Money"])])
+        self.assertEqual([c["description"] for c in gym], ["Bars"])
+        self.assertNotIn("Bars", self.b("find", "--all", "--library", "My Shop"))
+        self.assertIn("gym-page, my-shop", self.b("find", "bars", ok=False))
 
     def test_bad_moments_save_nothing(self):
         f = self.ready()

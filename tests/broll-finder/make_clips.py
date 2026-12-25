@@ -57,6 +57,10 @@ def main(root):
     hdr(j("trip", "hlg.mov"), "arib-std-b67", (0, .25, .5, .75, 1))
     hdr(j("trip", "pq.mov"), "smpte2084", (.75, .58, .4, .25, 0))
     ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-vf", "lutrgb=r=val*0.04:g=val*0.04:b=val*0.04", *x264, j("dark.mp4"))
+    # Night sky with one small burst of light: dark overall, but worth seeing.
+    ff("-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=4", "-vf",
+       "drawbox=x=300:y=60:w=80:h=80:color=orange:t=8,drawbox=x=320:y=80:w=40:h=40:color=white:t=fill", *x264,
+       j("trip", "fireworks.mp4"))
     ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-vf", "gblur=sigma=40", *x264, j("blurry.mp4"))
     ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1", *x264, j("short.mp4"))
     ff("-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", *x264, j("Screen Recording 2024-01-02.mp4"))
