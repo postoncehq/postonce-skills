@@ -1,0 +1,337 @@
+"""End-to-end test on synthetic clips. Run: python3 tests/broll-finder/test_broll.py"""
+import csv
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "..", "..", "skills", "broll-finder", "scripts", "broll.py")
+sys.dont_write_bytecode = True
+sys.path.insert(0, HERE)
+import make_clips  # noqa: E402
+
+
+def sums(root):
+    out = {}
+    for d, _, names in os.walk(root):
+        for n in names:
+            p = os.path.join(d, n)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = (hashlib.sha256(f.read()).hexdigest(), os.stat(p).st_mtime_ns)
+    return out
+
+
+def info(path):
+    return json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path]))
+
+
+def grey(path, t, crop, n):
+    vf = f"crop={crop},scale={n}:1:flags=area"
+    return list(subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", path, "-frames:v", "1", "-vf", vf,
+                                         "-f", "rawvideo", "-pix_fmt", "gray", "-"]))
+
+
+def rgb(path, crop):
+    return list(subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, "-frames:v", "1", "-vf",
+                                         f"crop={crop},scale=1:1:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]))
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="broll test's ")  # a space and a quote, as real folders have
+        cls.src = os.path.join(cls.tmp, "my footage")
+        shutil.copytree(FOOTAGE, cls.src)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(dir=self.tmp)
+        self.before = sums(self.src)
+
+    def tearDown(self):
+        self.assertEqual(self.before, sums(self.src), "an original changed")
+
+    def cmd(self, *a):
+        return [sys.executable, "-B", SCRIPT, "--home", self.home, *map(str, a)]
+
+    def b(self, *a, ok=True, data=None):
+        p = subprocess.run(self.cmd(*a), capture_output=True, text=True, input=data)
+        self.assertEqual(p.returncode == 0, ok, p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        return p.stdout + p.stderr
+
+    def files(self):
+        rows = [x.split("\t") for x in self.b("list", "--names").splitlines()]
+        return {x[5]: dict(id=x[0], status=x[1], why=x[2], date=x[3]) for x in rows}
+
+    def ready(self, *scan):
+        self.b("scan", self.src, *scan)
+        self.b("stills")
+        self.b("consent", "--agreed")
+        self.b("sheets")
+        return self.files()
+
+    def moment(self, f, a=.5, z=2.5, what="A thing happens", **more):
+        return {"id": f["id"], "from": a, "to": z, "what": what, "bucket": "Tests", "emotion": "calm",
+                "good_for": ["testing a line"], **more}
+
+    def save(self, *moments, ok=True):
+        return self.b("moments", "-", ok=ok, data=json.dumps({"sheets": [], "moments": moments}))
+
+    def keep(self, n):
+        with open(os.path.join(self.home, "choices.json"), "w") as f:
+            json.dump({f"m{i}": {"keep": True, "at": str(i)} for i in range(1, n + 1)}, f)
+
+    def catalog(self, lib=None):
+        with open(os.path.join(lib or os.path.join(self.home, "library"), "catalog.json"), encoding="utf-8") as f:
+            return json.load(f)["clips"]
+
+
+class Sorting(Base):
+    def test_what_is_left_out(self):
+        f = self.ready("--exclude", "family", "--exclude", "whatsapp", "--photos")
+        j = os.path.join
+        why = {n: x["why"] for n, x in f.items() if x["status"] == "skipped"}
+        self.assertEqual(why, {
+            "dark.mp4": "too dark", "blurry.mp4": "too blurry", "short.mp4": "too short", "broken.mp4": "unreadable",
+            "Screen Recording 2024-01-02.mp4": "screen capture", "my passport.mp4": "private name",
+            j("Family", "home.mp4"): "excluded", j("chats", "VID-20240505-WA0001.mp4"): "excluded",
+            j("trip", "tall move.mp4"): "duplicate file", "smaller copy.mp4": "looks the same as another"})
+        self.assertEqual(f["photo.jpg"]["status"], "ready", "photos wait for the private check")
+        self.assertEqual(f["photo.jpg"]["date"], "2023-05-06")
+        self.assertNotIn("passport", self.b("list"))
+
+    def test_consent_and_late_exclusion(self):
+        self.b("scan", self.src)
+        self.b("stills")
+        self.assertIn("has not agreed", self.b("sheets", ok=False))
+        self.assertIn("has not agreed", self.b("strip", "v4", "--from", 0, "--to", 1, ok=False))
+        self.b("consent", "--agreed")
+        self.b("sheets")
+        n = len(os.listdir(os.path.join(self.home, "sheets")))
+        self.b("exclude", "--exclude", "trip")
+        self.assertLess(len(os.listdir(os.path.join(self.home, "sheets"))), n, "sheets with that file must go")
+        self.b("stills")
+        self.b("sheets")
+        f = self.files()
+        self.assertTrue(all(x["why"] for n, x in f.items() if n.startswith("trip")))
+
+    def test_dates(self):
+        self.b("scan", self.src, "--after", "2024-01-01", "--exclude-dates", "2024-06-01")
+        f = self.files()
+        self.assertEqual(f["copy.mp4"]["status"], "new")
+        self.assertEqual(f[os.path.join("trip", "hlg.mov")]["why"], "excluded")
+        self.assertEqual(f["dark.mp4"]["why"], "no reliable date")
+
+    def test_own_library_is_not_scanned(self):
+        inside = os.path.join(self.src, "x")
+        subprocess.run([sys.executable, "-B", SCRIPT, "--home", inside, "status"], check=True, capture_output=True)
+        shutil.copy(os.path.join(self.src, "copy.mp4"), inside)
+        try:
+            self.b("scan", self.src)
+            self.assertFalse([n for n in self.files() if n.startswith("x" + os.sep)])
+        finally:
+            shutil.rmtree(inside)
+
+
+class Cutting(Base):
+    def test_cut_and_find(self):
+        f = self.ready()
+        t = lambda n: f[os.path.join("trip", n)]
+        self.save(self.moment(t("starts at 3.mp4"), 3, 6, "A block crosses", good_for=["something changed"]),
+                  self.moment(t("phone rotated.mov"), what="Red on top"),
+                  self.moment(t("hlg.mov"), what="HLG"), self.moment(t("pq.mov"), what="PQ"),
+                  self.moment(f["copy.mp4"], what="=Bars/../move"), self.moment(f["copy.mp4"], 3, 5, "=Bars/../move"))
+        self.keep(6)
+        self.b("cut")
+        lib = os.path.join(self.home, "library")
+        c = {x["description"]: x for x in self.catalog()}
+        self.assertEqual(len(self.catalog()), 6)
+        self.assertEqual(len({x["file"] for x in self.catalog()}), 6)
+        p = lambda d: os.path.join(lib, c[d]["file"])
+        self.assertEqual((c["A block crosses"]["source_from"], c["A block crosses"]["source_to"]), (3, 6))
+        self.assertGreater(min(rgb(p("A block crosses"), "40:40:40:300")), 240, "must open on the movement")
+        self.assertEqual((c["Red on top"]["width"], c["Red on top"]["height"]), (1080, 1920))
+        r, g, b = rgb(p("Red on top"), "600:100:200:50")
+        self.assertTrue(r > 200 and g < 40 and b < 40, (r, g, b))
+        # Black stays black, HDR white lands near the top but is not clipped, and brightness always rises.
+        for name, order in (("HLG", 1), ("PQ", -1)):
+            v = grey(p(name), 1, "iw:200:0:20", 5)[::order]
+            self.assertEqual(v, sorted(v), name)
+            self.assertTrue(v[0] < 4 and 215 < v[3] < 245 and v[4] > 250, (name, v))
+            s = next(s for s in info(p(name))["streams"] if s["codec_type"] == "video")
+            self.assertEqual((s["color_transfer"], s["pix_fmt"]), ("bt709", "yuv420p"))
+        q = info(p("=Bars/../move"))
+        self.assertEqual([s["codec_type"] for s in q["streams"]], ["video"], "silent")
+        self.assertFalse(re.search("location|creation", json.dumps(q["format"].get("tags", {}))), "no private details")
+        with open(os.path.join(lib, "catalog.csv"), encoding="utf-8-sig") as fh:
+            self.assertTrue(all(not x["description"].startswith("=") for x in csv.DictReader(fh)))
+        self.assertIn("a-block-crosses", self.b("find", "everything changed", "--top", 1))
+        self.assertIn("No clip shares a word", self.b("find", "zebra"))
+        self.assertEqual(len(self.b("find", "zebra", "--all").splitlines()), 6)
+        self.assertIn("Cut 0 new", self.b("cut"))
+
+    def test_options_and_photo(self):
+        f = self.ready("--photos")
+        self.b("sheets", "--photos-unchecked")
+        self.save(self.moment(f["copy.mp4"], 2, 4), {k: v for k, v in self.moment(f["photo.jpg"], what="Photo").items()
+                                                    if k not in ("from", "to")},
+                  self.moment(f[os.path.join("trip", "starts at 3.mp4")], 3, 5, "Wide"))
+        self.keep(3)
+        lib = os.path.join(self.tmp, "clips out")
+        self.b("cut", "--library", lib, "--spare", 1, "--sound", "--vertical")
+        c = {x["description"]: x for x in self.catalog(lib)}
+        a = c["A thing happens"]
+        self.assertEqual((a["source_from"], a["source_to"], a["movement_from"], a["movement_to"]), (1, 5, 1, 3))
+        self.assertEqual(len(info(os.path.join(lib, a["file"]))["streams"]), 2)
+        self.assertEqual((c["Wide"]["width"], c["Wide"]["height"]), (1080, 1920))
+        ph = c["Photo"]
+        self.assertEqual((ph["width"], ph["height"]), (800, 600), "photo must be upright")
+        r, g, b = rgb(os.path.join(lib, ph["file"]), "600:60:100:20")
+        self.assertTrue(r > 200 and g < 60 and b < 60, (r, g, b))
+        self.assertIn("already has other files", self.b("cut", "--library", self.src, ok=False))
+
+    def test_bad_moments_save_nothing(self):
+        f = self.ready()
+        out = self.save(self.moment(f["copy.mp4"]), self.moment(f["copy.mp4"], 5, 99, bucket=""),
+                        self.moment(f["dark.mp4"]), {"id": "v999"}, {"id": f["copy.mp4"]["id"]}, ok=False)
+        self.assertIn("Nothing was saved", out)
+        self.assertIn("0 found", self.b("status"))
+
+
+class Pages(Base):
+    def start(self, name):
+        p = subprocess.Popen(self.cmd(name), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in p.stdout:
+            m = re.search(r"http://\S+", line)
+            if m:
+                return p, m.group(0)
+        self.fail("the page did not start")
+
+    def call(self, url, body=None, **headers):
+        q = urllib.request.Request(url, None if body is None else json.dumps(body).encode(), headers)
+        try:
+            with urllib.request.urlopen(q, timeout=10) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    def test_picker(self):
+        f = self.ready()
+        self.save(self.moment(f["copy.mp4"], 0, 2), self.moment(f["copy.mp4"], 2, 4), self.moment(f["copy.mp4"], 4, 6))
+        p, url = self.start("pick")
+        path = os.path.join(self.home, "choices.json")
+
+        def saved():
+            with open(path) as fh:
+                return {k: v["keep"] for k, v in json.load(fh).items()}
+
+        self.assertIn(b"ArrowRight", self.call(url)[1])
+        self.assertNotRegex(self.call(url)[1].decode(), r"https?://", "the page must work offline")
+        at = json.loads(self.call(url + "choose", {"id": "m1", "keep": True})[1])["at"]
+        with open(path) as fh:
+            self.assertEqual(json.load(fh)["m1"]["at"], at, "the page and the file must agree, or undo picks the wrong clip")
+        self.call(url + "choose", {"id": "m2", "keep": False})
+        self.assertEqual(saved(), {"m1": True, "m2": False})
+        self.call(url + "choose", {"id": "m2", "keep": None})
+        self.assertEqual(saved(), {"m1": True})
+        code, body, h = self.call(url + "clip/m1", Range="bytes=0-99")
+        self.assertEqual((code, len(body)), (206, 100))
+        self.assertTrue(h["Content-Range"].startswith("bytes 0-99/"))
+        root = re.match(r"http://[^/]+", url).group(0)
+        self.assertEqual(self.call(root + "/wrong/state")[0], 403)
+        self.assertEqual(self.call(url + "state", Host="evil.example")[0], 403)
+        self.assertEqual(self.call(url + "choose", {"id": "m3", "keep": True}, Origin="http://evil.example")[0], 403)
+        self.assertEqual(self.call(url + "choose", {"id": "m99", "keep": True})[0], 400)
+        self.assertEqual(self.call(url + "clip/../project.db")[0], 404)
+        p.kill()  # a crash must not lose choices
+        p.communicate()
+        p, url = self.start("pick")
+        self.assertEqual({k: v["keep"] for k, v in json.loads(self.call(url + "state")[1])["choices"].items()}, {"m1": True})
+        self.call(url + "finish", {})
+        out, _ = p.communicate(timeout=10)
+        self.assertIn("Kept 1, said no to 0, 2 still to decide", out)
+
+    def test_private_check(self):
+        self.b("scan", self.src, "--photos")
+        self.b("stills")
+        f = self.files()
+        p, url = self.start("check")
+        i = int(f["copy.mp4"]["id"][1:])
+        self.assertEqual(self.call(url + f"thumb/{i}")[1][:2], b"BM")
+        self.call(url + "finish", {"hide": [i]})
+        p.communicate(timeout=10)
+        self.b("consent", "--agreed")
+        self.b("sheets")
+        f = self.files()
+        self.assertEqual(f["copy.mp4"]["why"], "hidden by the person")
+        self.assertEqual(f["photo.jpg"]["status"], "sheet")
+
+
+class Interrupted(Base):
+    def test_stills_and_cut_resume(self):
+        many = os.path.join(self.tmp, "many")
+        os.makedirs(many)
+        for i in range(24):  # different pictures, so none is dropped as a copy
+            make_clips.ff("-f", "lavfi", "-i", f"cellauto=s=320x180:r=30:rule={18 + i * 4}:seed={i + 1}", "-t", 3,
+                          "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", os.path.join(many, f"{i:02}.mp4"))
+        before = sums(many)
+        self.b("scan", many)
+        count = lambda s: sum(x["status"] == s for x in self.files().values())
+
+        def stop(args, enough):
+            p = subprocess.Popen(self.cmd(*args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            end = time.time() + 30
+            while not enough() and p.poll() is None and time.time() < end:
+                time.sleep(.01)
+            p.send_signal(signal.SIGKILL if hasattr(signal, "SIGKILL") else signal.SIGTERM)
+            p.wait()
+
+        stop(["stills"], lambda: count("new") < 24)
+        left = count("new")
+        self.assertTrue(0 < left < 24, left)
+        self.assertIn(f"from {left} files", self.b("stills"))
+        self.assertEqual(count("new"), 0)
+        good = [x for x in self.files().values() if x["status"] == "ready"]
+        self.assertGreater(len(good), 8)
+        self.b("consent", "--agreed")
+        self.b("sheets")
+        self.save(*[self.moment(x, 0, 2.5, f"Pattern {n}") for n, x in enumerate(good)])
+        self.keep(len(good))
+        cat = os.path.join(self.home, "library", "catalog.json")
+        stop(["cut"], lambda: os.path.exists(cat))
+        n = len(self.catalog())
+        self.assertTrue(0 < n < len(good), n)
+        self.b("cut")
+        self.assertEqual(len(self.catalog()), len(good))
+        self.assertTrue(all(os.path.exists(os.path.join(self.home, "library", c["file"])) for c in self.catalog()))
+        self.assertEqual(before, sums(many))
+
+
+if __name__ == "__main__":
+    FOOTAGE = os.environ.get("BROLL_TEST_CLIPS")
+    if FOOTAGE or sys.argv[1:]:
+        if not FOOTAGE:
+            sys.exit("Run without arguments.")
+        unittest.main()
+    with tempfile.TemporaryDirectory() as t:
+        make_clips.main(os.path.join(t, "clips"))
+        env = {**os.environ, "BROLL_TEST_CLIPS": os.path.join(t, "clips")}
+        groups = [subprocess.Popen([sys.executable, "-B", __file__, g], env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True) for g in ("Sorting", "Cutting", "Pages", "Interrupted")]
+        for g in groups:
+            print(g.communicate()[0])
+        sys.exit(any(g.returncode for g in groups))

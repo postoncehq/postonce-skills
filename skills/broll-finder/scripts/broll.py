@@ -1,0 +1,1511 @@
+#!/usr/bin/env python3
+"""Find B-roll in your own footage. Needs Python 3.9+ and ffmpeg; nothing else.
+
+Originals are only ever opened for reading. Everything this tool makes goes in
+one folder, ~/broll-finder unless you pass --home.
+
+Run `broll.py --help` for the commands and `broll.py COMMAND --help` for options.
+"""
+import argparse
+import csv
+import datetime as dt
+import fnmatch
+import hashlib
+import hmac
+import http.server
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import webbrowser
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+
+VIDEO = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".3gp", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv"}
+HEIC = {".heic", ".heif"}
+PHOTO = {".jpg", ".jpeg", ".webp", ".png"} | HEIC
+BUNDLES = (".photoslibrary", ".fcpbundle", ".imovielibrary", ".app", ".lrlibrary", ".aplibrary", ".theater")
+MARKER = ".broll-finder"  # marks folders this tool made, so a scan never picks up its own clips
+MIN_SECONDS = 2.0
+SCREEN = re.compile(r"screen[ _-]?(shot|recording|recorder|capture|record)|rpreplay|simulator screen", re.I)
+PRIVATE = re.compile(
+    r"(?<![a-z])(passports?|visa|driv(er|ing)s?[ _-]?licen[cs]e|licen[cs]e|id[ _-]?cards?|identity|"
+    r"(credit|debit|bank)[ _-]?cards?|bank[ _-]?statements?|payslips?|tax(es)?|medical|ssn|"
+    r"private|hidden|locked|my[ _-]?eyes[ _-]?only|nudes?|nsfw|intimate)(?![a-z])", re.I)
+# Apps whose files are often recognisable by name even after they leave the app's folder.
+APPS = {
+    "whatsapp": r"whatsapp|-wa\d{4}", "snapchat": r"snapchat", "telegram": r"telegram",
+    "messenger": r"messenger|received_\d+", "instagram": r"instagram", "tiktok": r"tiktok|musically",
+    "signal": r"(?<![a-z])signal(?![a-z])", "viber": r"viber", "facebook": r"facebook|fb_img",
+}
+SCAN_REASONS = {"excluded", "outside dates", "no reliable date", "private name", "screen capture",
+                "too short", "duplicate file", "unreadable", "cloud only", "unsupported"}
+# Sheets are about 1320 x 1500 pixels. Models count image tokens differently, so give a range.
+TOKENS_PER_SHEET = (1500, 3000)
+SHEET_W, SHEET_H, BAR = 1320, 1500, 16
+CELLS = {"tall": (132, 234), "wide": (264, 148), "square": (188, 188)}
+
+
+class Stop(Exception):
+    """A problem the person can fix. Shown without a traceback."""
+
+
+# ---------- small helpers ----------
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def tool(name):
+    path = shutil.which(name)
+    if not path:
+        raise Stop(f"{name} was not found. Install ffmpeg (it includes ffprobe): "
+                   "macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux `sudo apt install ffmpeg`.")
+    return path
+
+
+def run(cmd, cwd=None, data=None, timeout=180):
+    """Run a command and return (output bytes, error text). Error text is empty on success."""
+    try:
+        kw = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, **kw)
+    except subprocess.TimeoutExpired:
+        return b"", "timed out"
+    if p.returncode:
+        return p.stdout, p.stderr.decode("utf-8", "replace").strip()[-300:] or f"exit code {p.returncode}"
+    return p.stdout, ""
+
+
+def write_atomic(path, data):
+    """Write via a temporary file, so an interruption never leaves half a file."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    tmp = f"{path}.{os.getpid()}.part"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def write_json(path, obj):
+    write_atomic(path, json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
+
+
+def read_json(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def slug(text, limit=60):
+    words = re.sub(r"[^\w]+", " ", str(text).lower().replace("_", " ")).split()
+    out = ""
+    for w in words:
+        if out and len(out) + len(w) + 1 > limit:
+            break
+        out = f"{out}-{w}" if out else w[:limit]
+    return out or "clip"
+
+
+def label(row):
+    return ("p" if row["kind"] == "photo" else "v") + str(row["id"])
+
+
+def file_id(text):
+    m = re.fullmatch(r"[vp]?(\d+)", str(text).strip().lower())
+    if not m:
+        raise Stop(f"'{text}' is not a file ID. IDs look like v12 or p7.")
+    return int(m.group(1))
+
+
+def workers():
+    return max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+def each(fn, items, threads):
+    """Run fn over items in parallel, results in order. Stopping drops the work that has not begun."""
+    ex = ThreadPoolExecutor(max(1, threads))
+    try:
+        yield from ex.map(fn, items)
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
+
+
+# ---------- the project ----------
+
+class Project:
+    def __init__(self, home):
+        self.home = os.path.abspath(os.path.expanduser(home))
+        os.makedirs(self.home, exist_ok=True)
+        marker = self.path(MARKER)
+        if not os.path.exists(marker):
+            write_atomic(marker, "Made by broll-finder. Scans skip this folder.\n")
+        for d in ("cells", "sheets", "strips", "previews"):
+            os.makedirs(self.path(d), exist_ok=True)
+        self.db = sqlite3.connect(self.path("project.db"), timeout=30)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            create table if not exists files(
+              id integer primary key, path text unique, source text, rel text, kind text, size int, mtime real,
+              quick text, duration real, w int, h int, fps real, hdr text, orient int default 1,
+              date text, date_from text, status text, reason text, frames text, hashes text,
+              checked int default 0);
+            create index if not exists files_status on files(status);
+            create index if not exists files_quick on files(quick);
+            create table if not exists sheets(name text primary key, ids text, reviewed int default 0);
+            create table if not exists moments(
+              id integer primary key, file int, start real, stop real, data text, unique(file, start, stop));
+            create table if not exists settings(key text primary key, value text);
+        """)
+
+    def path(self, *parts):
+        return os.path.join(self.home, *parts)
+
+    def get(self, key, default=None):
+        r = self.db.execute("select value from settings where key=?", (key,)).fetchone()
+        return json.loads(r[0]) if r else default
+
+    def set(self, key, value):
+        self.db.execute("insert or replace into settings values(?,?)", (key, json.dumps(value)))
+        self.db.commit()
+
+    def file(self, fid):
+        r = self.db.execute("select * from files where id=?", (fid,)).fetchone()
+        if not r:
+            raise Stop(f"There is no file with ID {fid}.")
+        return r
+
+    def mark(self, fid, status, reason=None):
+        self.db.execute("update files set status=?, reason=? where id=?", (status, reason, fid))
+        if status == "skipped":
+            self.drop_cells(fid)
+
+    def cells(self, fid):
+        return self.path("cells", f"{fid}.z")
+
+    def drop_cells(self, fid):
+        if os.path.exists(self.cells(fid)):
+            os.remove(self.cells(fid))
+
+    def count(self, where, *args):
+        return self.db.execute(f"select count(*) from files where {where}", args).fetchone()[0]
+
+    def choices(self):
+        return read_json(self.path("choices.json"), {})
+
+    def need_consent(self):
+        if not self.get("consent"):
+            raise Stop("Stop: the person has not agreed yet. Tell them that small stills will go to the AI model "
+                       "they are using while full videos stay on their computer, ask which folders, apps or dates "
+                       "to leave out, then run `consent --agreed`.")
+
+
+# ---------- reading files (never writing to them) ----------
+
+def exif(path):
+    """Orientation (1-8) and date from a JPEG or HEIC, without any image library."""
+    with open(path, "rb") as f:
+        head = f.read(262144)
+    orient = 1
+    i = head.find(b"Exif\0\0")
+    if i >= 0 and head[:2] == b"\xff\xd8":
+        t = head[i + 6:]
+        try:
+            e = "<" if t[:2] == b"II" else ">"
+            at = struct.unpack(e + "I", t[4:8])[0]
+            for k in range(struct.unpack(e + "H", t[at:at + 2])[0]):
+                tag, _, _, val = struct.unpack(e + "HHIH", t[at + 2 + k * 12:at + 12 + k * 12])
+                if tag == 0x0112 and 1 <= val <= 8:
+                    orient = val
+        except struct.error:
+            pass
+    m = re.search(rb"((?:19|20)\d\d):(\d\d):(\d\d) \d\d:\d\d:\d\d", head)
+    return orient, valid_date(*[x.decode() for x in m.groups()]) if m else None
+
+
+def valid_date(y, m, d):
+    try:
+        return dt.date(int(y), int(m), int(d)).isoformat()
+    except ValueError:
+        return None
+
+
+def name_date(name):
+    for m in re.finditer(r"(?<!\d)((?:19|20)\d\d)[-_.]?(\d\d)[-_.]?(\d\d)(?=\D|\d{6}|$)", name):
+        d = valid_date(*m.groups())
+        if d and d <= dt.date.today().isoformat():
+            return d
+    return None
+
+
+def probe(path, kind):
+    """Size, length, colour type and date. Width and height are as displayed, after rotation."""
+    out, err = run([tool("ffprobe"), "-v", "error", "-show_streams", "-show_format", "-of", "json", path], timeout=60)
+    if err:
+        return {"error": "unreadable"}
+    q = json.loads(out)
+    s = next((s for s in q.get("streams", []) if s.get("codec_type") == "video"
+              and not s.get("disposition", {}).get("attached_pic")), None)
+    if not s or not s.get("width"):
+        return {"error": "unreadable"}
+    w, h, orient, date, date_from = s["width"], s["height"], 1, None, None
+    if kind == "photo":
+        orient, date = exif(path)
+        turned = orient >= 5
+    else:
+        rot = next((d["rotation"] for d in s.get("side_data_list", []) if "rotation" in d),
+                   s.get("tags", {}).get("rotate", 0))
+        turned = round(abs(float(rot))) % 180 == 90
+        sar = s.get("sample_aspect_ratio", "1:1").split(":")
+        if len(sar) == 2 and sar[0].isdigit() and int(sar[0]) and int(sar[1]):
+            w = round(w * int(sar[0]) / int(sar[1]))
+        tags = {k.lower(): v for k, v in {**s.get("tags", {}), **q["format"].get("tags", {})}.items()}
+        local, utc = tags.get("com.apple.quicktime.creationdate", ""), tags.get("creation_time", "")
+        if re.match(r"\d{4}-\d\d-\d\d", local):
+            date = local[:10]
+        elif re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d", utc):
+            try:
+                stamp = dt.datetime.strptime(utc[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
+                date = stamp.astimezone().date().isoformat() if stamp.year > 1990 else None
+            except (ValueError, OverflowError):
+                date = None
+    if date:
+        date_from = "recorded"
+    if turned:
+        w, h = h, w
+    dovi = next((d.get("dv_profile") for d in s.get("side_data_list", []) if "dv_profile" in d), None)
+    hdr = {"arib-std-b67": "hlg", "smpte2084": "pq"}.get(s.get("color_transfer"))
+    try:
+        a, b = s.get("avg_frame_rate", "0/1").split("/")
+        fps = float(a) / float(b)
+    except (ValueError, ZeroDivisionError):
+        fps = 0
+    dur = 0 if kind == "photo" else float(s.get("duration") or q["format"].get("duration") or 0)
+    r = dict(w=w, h=h, duration=dur, fps=fps, hdr=hdr, orient=orient, date=date, date_from=date_from)
+    if dovi == 5:  # its base picture has no standard colours, so it would come out green and purple
+        r["error"] = "unsupported"
+    elif kind == "video" and dur < MIN_SECONDS:
+        r["error"] = "too short"
+    return r
+
+
+def quick_hash(path, size):
+    h = hashlib.sha256(str(size).encode())
+    with open(path, "rb") as f:
+        h.update(f.read(65536))
+        if size > 131072:
+            f.seek(size // 2)
+            h.update(f.read(65536))
+            f.seek(-65536, 2)
+            h.update(f.read(65536))
+    return h.hexdigest()
+
+
+def excluded(rel, patterns):
+    low = rel.replace(os.sep, "/").lower()
+    for p in patterns:
+        q = p.strip().strip("/").lower()
+        if not q:
+            continue
+        if q in APPS and re.search(APPS[q], low):
+            return True
+        if any(c in q for c in "*?["):
+            if fnmatch.fnmatch(low, q) or fnmatch.fnmatch(low.rsplit("/", 1)[-1], q) or fnmatch.fnmatch(low, q + "/*"):
+                return True
+        elif f"/{q}/" in f"/{low}/" or low.rsplit("/", 1)[-1].startswith(q + "."):
+            return True
+    return False
+
+
+def date_block(row, rules):
+    """Why the date rules leave this file out, or None. Unknown dates stay out when rules are on."""
+    if not any(rules.values()):
+        return None
+    d = row["date"]
+    if not d or row["date_from"] == "file":
+        return "no reliable date"
+    if (rules["after"] and d < rules["after"]) or (rules["before"] and d > rules["before"]):
+        return "outside dates"
+    if any(a <= d <= b for a, b in rules["skip"]):
+        return "excluded"
+    return None
+
+
+def parse_day(text):
+    try:
+        return dt.date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise Stop(f"'{text}' is not a date. Use YYYY-MM-DD.")
+
+
+def update_rules(pr, a):
+    pats = pr.get("exclude", [])
+    pats += [p for p in (a.exclude or []) if p not in pats]
+    pr.set("exclude", pats)
+    rules = pr.get("dates", {"after": None, "before": None, "skip": []})
+    if a.after:
+        rules["after"] = parse_day(a.after)
+    if a.before:
+        rules["before"] = parse_day(a.before)
+    for span in a.exclude_dates or []:
+        ends = span.split("..")
+        rules["skip"].append([parse_day(ends[0]), parse_day(ends[-1])])
+    pr.set("dates", rules)
+    return pats, rules
+
+
+def cmd_scan(pr, a):
+    tool("ffmpeg")
+    pats, rules = update_rules(pr, a)
+    if a.photos:
+        pr.set("photos", True)
+    todo, seen, bundles = [], 0, []
+    for folder in a.folder:
+        root = os.path.abspath(os.path.expanduser(folder))
+        if not os.path.isdir(root):
+            raise Stop(f"Folder not found: {root}")
+        for d, dirs, names in os.walk(root):
+            if MARKER in names:
+                dirs[:] = []
+                continue
+            bundles += [os.path.join(d, x) for x in dirs if x.lower().endswith(BUNDLES)]
+            dirs[:] = sorted(x for x in dirs if not x.startswith((".", "$")) and not x.lower().endswith(BUNDLES)
+                             and x not in ("node_modules", "System Volume Information"))
+            for n in sorted(names):
+                ext = os.path.splitext(n)[1].lower()
+                kind = "video" if ext in VIDEO else "photo" if ext in PHOTO else None
+                if not kind or n.startswith(".") or (kind == "photo" and not pr.get("photos")):
+                    continue
+                p = os.path.join(d, n)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                if os.path.islink(p):
+                    continue
+                seen += 1
+                todo.append((p, root, os.path.relpath(p, root), kind, st))
+    old = {r["path"]: r for r in pr.db.execute("select * from files")}
+    fresh = []
+
+    def by_name(rel, kind):
+        if excluded(rel, pats):
+            return "excluded"
+        if PRIVATE.search(rel):
+            return "private name"
+        if SCREEN.search(rel) or (kind == "photo" and rel.lower().endswith(".png")):
+            return "screen capture"
+        return None
+
+    for p, root, rel, kind, st in todo:
+        r = old.get(p)
+        if r and r["size"] == st.st_size and abs(r["mtime"] - st.st_mtime) < 1:
+            why = by_name(rel, kind) or date_block(r, rules)
+            if why and r["reason"] != why and not (r["reason"] == "restored"):
+                leave_out(pr, r["id"], why)
+                continue
+            lifted = r["status"] == "skipped" and r["reason"] in (
+                "excluded", "outside dates", "no reliable date") and not why
+            if not lifted:
+                continue
+        fresh.append((p, root, rel, kind, st))
+
+    def look(x):
+        p, root, rel, kind, st = x
+        why = by_name(rel, kind)
+        if why:  # files left out by name are not even opened
+            return x, {"error": why}
+        if getattr(st, "st_flags", 0) & 0x40000000:  # still in iCloud: opening it would download it
+            return x, {"error": "cloud only"}
+        if kind == "photo" and rel.lower().endswith(tuple(HEIC)) and not heic_tool():
+            return x, {"error": "unsupported"}
+        try:
+            q = probe(p, kind)
+            if not q.get("error"):
+                q["quick"] = quick_hash(p, st.st_size)
+        except OSError:
+            q = {"error": "unreadable"}
+        return x, q
+
+    done = 0
+    if fresh:
+        for x, q in each(look, fresh, workers() * 2):
+            p, root, rel, kind, st = x
+            if not q.get("date"):
+                q["date"] = name_date(os.path.basename(p))
+                q["date_from"] = "name" if q["date"] else "file"
+                q["date"] = q["date"] or dt.date.fromtimestamp(st.st_mtime).isoformat()
+            why = q.get("error") or date_block(q, rules)
+            if not why:
+                twin = pr.db.execute("select id from files where quick=? and path<>? and status<>'skipped'",
+                                     (q["quick"], p)).fetchone()
+                why = "duplicate file" if twin else None
+            pr.db.execute("""insert into files(path,source,rel,kind,size,mtime,quick,duration,w,h,fps,hdr,orient,
+                date,date_from,status,reason) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                on conflict(path) do update set size=excluded.size,mtime=excluded.mtime,quick=excluded.quick,
+                duration=excluded.duration,w=excluded.w,h=excluded.h,fps=excluded.fps,hdr=excluded.hdr,
+                orient=excluded.orient,date=excluded.date,date_from=excluded.date_from,status=excluded.status,
+                reason=excluded.reason""",
+                (p, root, rel, kind, st.st_size, st.st_mtime, q.get("quick"), q.get("duration"), q.get("w"),
+                 q.get("h"), q.get("fps"), q.get("hdr"), q.get("orient", 1), q["date"], q["date_from"],
+                 "skipped" if why else "new", why))
+            done += 1
+            if done % 50 == 0:
+                pr.db.commit()
+            if done % 500 == 0:
+                say(f"  checked {done} of {len(fresh)}")
+    pr.db.commit()
+    say(f"Found {seen} files, {len(fresh)} new or changed.")
+    if bundles:
+        say("Skipped app libraries (export from the app, or point at a folder of exported files): "
+            + ", ".join(bundles[:5]))
+    show_status(pr)
+    show_estimate(pr)
+
+
+def leave_out(pr, fid, why):
+    """Skip a file and make sure no sheet the AI has yet to open still contains it."""
+    for s in pr.db.execute("select * from sheets where reviewed=0").fetchall():
+        ids = json.loads(s["ids"])
+        if fid in ids:
+            p = pr.path("sheets", s["name"] + ".jpg")
+            if os.path.exists(p):
+                os.remove(p)
+            pr.db.execute("delete from sheets where name=?", (s["name"],))
+            pr.db.executemany("update files set status='new' where id=? and status='sheet'", [(i,) for i in ids])
+    pr.mark(fid, "skipped", why)
+    pr.db.commit()
+
+
+def cmd_exclude(pr, a):
+    pats, rules = update_rules(pr, a)
+    n = 0
+    for r in pr.db.execute("select * from files where status<>'skipped'").fetchall():
+        why = "excluded" if excluded(r["rel"], pats) else date_block(r, rules)
+        if why:
+            leave_out(pr, r["id"], why)
+            n += 1
+    for i in a.id or []:
+        leave_out(pr, pr.file(file_id(i))["id"], "excluded")
+        n += 1
+    say(f"Left out {n} more files. Rules now: {pats or 'no names'}; dates {rules}.")
+
+
+def cmd_restore(pr, a):
+    for i in a.id:
+        r = pr.file(file_id(i))
+        if not r["w"]:
+            q = probe(r["path"], r["kind"])
+            if q.get("error"):
+                raise Stop(f"{label(r)} cannot be used: {q['error']}.")
+            pr.db.execute("update files set duration=?,w=?,h=?,fps=?,hdr=?,orient=? where id=?",
+                          (q["duration"], q["w"], q["h"], q["fps"], q["hdr"], q["orient"], r["id"]))
+        pr.mark(r["id"], "new", "restored")
+    pr.db.commit()
+    say(f"Restored {len(a.id)}. Run `stills` to include them.")
+
+
+def cmd_consent(pr, a):
+    if not a.agreed:
+        raise Stop("Add --agreed only after the person has said yes.")
+    pr.set("consent", dt.datetime.now().isoformat(timespec="seconds"))
+    say("Saved. Stills may now be put on sheets for the AI to look at.")
+
+
+# ---------- pictures ----------
+
+def heic_tool():
+    return shutil.which("sips") or shutil.which("heif-convert")
+
+
+def photo_input(r, tmp):
+    """A path ffmpeg can read, plus its orientation. HEIC becomes a temporary JPEG."""
+    if os.path.splitext(r["path"])[1].lower() not in HEIC:
+        return r["path"], r["orient"]
+    out = os.path.join(tmp, "photo.jpg")
+    t = heic_tool()
+    cmd = ([t, "-s", "format", "jpeg", "-s", "formatOptions", "best", r["path"], "--out", out]
+           if t.endswith("sips") else [t, "-q", "95", r["path"], out])
+    _, err = run(cmd)
+    if err or not os.path.exists(out):
+        raise OSError(err or "HEIC conversion failed")
+    return out, exif(out)[0]
+
+
+TURN = {2: "hflip", 3: "hflip,vflip", 4: "vflip", 5: "transpose=0", 6: "transpose=1", 7: "transpose=3", 8: "transpose=2"}
+
+
+def hdr_table(pr, kind):
+    """Write a colour table that turns iPhone-style HDR into normal colours. Returns its file name.
+
+    Built from the published HLG (BT.2100) and PQ (ST 2084) formulas and used with ffmpeg's
+    lut3d filter, which every ffmpeg build has. The usual filters (zscale, libplacebo) are often missing.
+    """
+    name = f"{kind}.cube"
+    if os.path.exists(pr.path(name)):
+        return name
+
+    def light(e):  # signal to light: scene light 0-1 for HLG, nits for PQ
+        if kind == "hlg":
+            return e * e / 3 if e <= .5 else (math.exp((e - .55991073) / .17883277) + .28466892) / 12
+        p = e ** (1 / 78.84375)
+        return 10000 * (max(p - .8359375, 0) / (18.8515625 - 18.6875 * p)) ** (1 / .1593017578125)
+
+    peak, knee = 1000 / 203, .6  # 203 nits is HDR's normal white
+
+    def squeeze(x):  # leave shadows and mid-tones alone, ease highlights down to white
+        if x <= knee:
+            return x
+        v, top = (min(x, peak) - knee) / (1 - knee), (peak - knee) / (1 - knee)
+        return knee + (1 - knee) * v * (1 + v / top ** 2) / (1 + v)
+
+    n = 33
+    steps = [light(i / (n - 1)) for i in range(n)]
+    lines = [f"LUT_3D_SIZE {n}"]
+    for b in steps:
+        for g in steps:
+            for r in steps:
+                c = (r, g, b)
+                if kind == "hlg":
+                    y = .2627 * r + .678 * g + .0593 * b
+                    c = [1000 * v * y ** .2 for v in c]
+                r2, g2, b2 = [v / 203 for v in c]
+                rgb = [max(0, v) for v in (1.6605 * r2 - .5876 * g2 - .0728 * b2,
+                                           -.1246 * r2 + 1.1329 * g2 - .0083 * b2,
+                                           -.0182 * r2 - .1006 * g2 + 1.1187 * b2)]
+                m = max(rgb)
+                k = squeeze(m) / m if m else 0
+                lines.append(" ".join(f"{min(1, v * k) ** (1 / 2.2):.5f}" for v in rgb))
+    write_atomic(pr.path(name), "\n".join(lines) + "\n")
+    return name
+
+
+def colour(pr, r):
+    if not r["hdr"]:
+        return ""
+    return f"scale=in_color_matrix=bt2020,format=gbrp10le,lut3d=file={hdr_table(pr, r['hdr'])}:interp=tetrahedral,"
+
+
+def shape(r):
+    x = r["w"] / r["h"]
+    return "tall" if x < .85 else "wide" if x > 1.18 else "square"
+
+
+def grab(pr, r, t, cell, src=None, orient=1):
+    """One still as raw pixels, plus 17 x 8 numbers used to spot blur, darkness and copies."""
+    w, h = cell
+    turn = TURN.get(orient, "")
+    seek = [] if r["kind"] == "photo" else ["-ss", f"{t:.3f}"]
+    # Photos are turned here from their own EXIF, because ffmpeg versions differ in whether they do it.
+    flags = ["-noautorotate"] if r["kind"] == "photo" else []
+    edge = "0 -1 0 -1 4 -1 0 -1 0"
+    graph = (f"[0:v:0]{colour(pr, r)}{turn + ',' if turn else ''}scale=iw*sar:ih,setsar=1,"
+             "scale=480:480:force_original_aspect_ratio=decrease,format=gbrp,split=3[a][b][c];"
+             f"[a]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=rgb24[pic];"
+             f"[b]convolution='{edge}:{edge}:{edge}',scale=8:8:flags=area[edges];"
+             f"[c]scale=9:8:flags=area[tiny];[edges][tiny]hstack,pad={w}:8,format=rgb24[nums];"
+             "[pic][nums]vstack")
+    out, err = run([tool("ffmpeg"), "-v", "error", "-threads", "2", *flags, *seek, "-i", src or r["path"],
+                    "-filter_complex", graph, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                   cwd=pr.home)
+    size = w * h * 3
+    if err or len(out) != size + w * 24:
+        return None
+    pic, nums = out[:size], out[size:]
+    grey = [[sum(nums[y * w * 3 + x * 3:y * w * 3 + x * 3 + 3]) / 3 for x in range(17)] for y in range(8)]
+    tiny = [row[8:] for row in grey]
+    bits = 0
+    for row in tiny:
+        for x in range(8):
+            bits = bits * 2 + (row[x] > row[x + 1] + .5)
+    return dict(t=t, pic=pic, sharp=max(max(row[:8]) for row in grey), light=sum(map(sum, tiny)) / 72, hash=bits)
+
+
+def sample_times(dur, every, most):
+    n = max(3, min(most, math.ceil(dur / every)))
+    return [round(min((i + .5) * dur / n, dur - .15), 2) for i in range(n)]
+
+
+def apart(a, b):
+    return bin(a ^ b).count("1")
+
+
+def make_stills(pr, r, every, most):
+    """Returns (frames worth showing, all hashes, reason to skip)."""
+    cell = CELLS[shape(r)]
+    if r["kind"] == "photo":
+        with tempfile.TemporaryDirectory() as tmp:
+            src, orient = photo_input(r, tmp)
+            got = [grab(pr, r, 0, cell, src, orient)]
+    else:
+        got = [grab(pr, r, t, cell) for t in sample_times(r["duration"], every, most)]
+    got = [g for g in got if g]
+    if not got:
+        return [], [], "unreadable"
+    lit = [g for g in got if g["light"] >= 16]
+    if not lit:
+        return [], [], "too dark"
+    good = [g for g in lit if g["sharp"] >= 2]
+    if not good:
+        return [], [], "too blurry"
+    show = [good[0]]
+    for g in good[1:]:  # a still that looks like the one before it teaches the AI nothing
+        if apart(g["hash"], show[-1]["hash"]) > 2 or abs(g["light"] - show[-1]["light"]) > 12:
+            show.append(g)
+    if len(show) == 1 and len(good) > 1:
+        show.append(good[-1])
+    return show, [g["hash"] for g in got], None
+
+
+def twin_of(pr, r, hashes):
+    """An already checked file that shows the same thing, such as a chat app's smaller copy."""
+    if r["kind"] == "photo":
+        rows = pr.db.execute("select * from files where kind='photo' and date=? and id<>? and status<>'skipped' "
+                             "and hashes is not null", (r["date"], r["id"]))
+    else:
+        rows = pr.db.execute("select * from files where kind='video' and duration between ? and ? and id<>? "
+                             "and status<>'skipped' and hashes is not null",
+                             (r["duration"] - .3, r["duration"] + .3, r["id"]))
+    for o in rows:
+        h = [int(x) for x in json.loads(o["hashes"])]
+        if len(h) == len(hashes) and shape(o) == shape(r):
+            gaps = [apart(a, b) for a, b in zip(h, hashes)]
+            if sum(gaps) / len(gaps) <= 4 and max(gaps) <= 9:
+                return o
+    return None
+
+
+def cmd_stills(pr, a):
+    if a.every <= 0 or a.max_per_video < 3:
+        raise Stop("--every must be above 0 and --max-per-video at least 3.")
+    rows = pr.db.execute("select * from files where status='new' order by kind='photo', id limit ?", (a.batch,)).fetchall()
+    for kind in {r["hdr"] for r in rows if r["hdr"]}:
+        hdr_table(pr, kind)
+    start, done, frames = time.time(), 0, 0
+
+    def work(r):
+        if a.minutes and time.time() - start > a.minutes * 60:
+            return r, None
+        try:
+            if not os.path.exists(r["path"]):
+                return r, ([], [], "missing")
+            return r, make_stills(pr, r, a.every, a.max_per_video)
+        except OSError:
+            return r, ([], [], "unreadable")
+
+    if rows:
+        for r, res in each(work, rows, workers()):
+            if res is None:
+                continue
+            show, hashes, why = res
+            done += 1
+            frames += len(hashes)
+            if why == "missing":  # a drive may be unplugged; try again next time
+                say(f"  {label(r)} is not reachable. Is the drive connected?")
+                continue
+            if not why and r["reason"] != "restored":
+                o = twin_of(pr, r, hashes)
+                if o and o["status"] == "ready" and r["w"] * r["h"] > o["w"] * o["h"]:
+                    pr.mark(o["id"], "skipped", "looks the same as another")  # keep the better copy
+                elif o:
+                    why = "looks the same as another"
+            if why:
+                pr.mark(r["id"], "skipped", why)
+            else:
+                write_atomic(pr.cells(r["id"]), zlib.compress(b"".join(g["pic"] for g in show), 1))
+                pr.db.execute("update files set status='ready', frames=?, hashes=? where id=?",
+                              (json.dumps([g["t"] for g in show]), json.dumps([str(h) for h in hashes]), r["id"]))
+            pr.db.commit()  # after every file, so stopping loses nothing
+            if done % 50 == 0:
+                say(f"  {done} of {len(rows)}")
+    if frames >= 20:
+        pr.set("seconds_per_still", (time.time() - start) / frames)
+    say(f"Took {frames} stills from {done} files in {time.time() - start:.0f} s. Nothing has been sent anywhere.")
+    show_status(pr)
+
+
+# ---------- contact sheets ----------
+
+FONT = {"0": "0E11131519110E", "1": "040C040404040E", "2": "0E11010204081F", "3": "1F02040201110E",
+        "4": "02060A121F0202", "5": "1F101E0101110E", "6": "0608101E11110E", "7": "1F010204080808",
+        "8": "0E11110E11110E", "9": "0E11110F01020C", ".": "00000000000C0C", "v": "00001111110A04",
+        "p": "00001E111E1010", " ": "00000000000000"}
+
+
+def stamp(buf, width, x, y, text, ink):
+    for ch in text:
+        rows = bytes.fromhex(FONT[ch])
+        for ry, bits in enumerate(rows):
+            for rx in range(5):
+                if bits >> (4 - rx) & 1:
+                    for dy in (0, 1):
+                        i = ((y + ry * 2 + dy) * width + x + rx * 2) * 3
+                        buf[i:i + 6] = ink * 2
+        x += 12
+
+
+def save_sheet(path, frames, cell, width=SHEET_W):
+    """frames: [(raw pixels, label text, colour group)]. Labels are drawn here: many ffmpeg builds cannot."""
+    w, h = cell
+    cols = width // w
+    lines = math.ceil(len(frames) / cols)
+    width = cols * w if lines > 1 else len(frames) * w
+    full = lines * (h + BAR)
+    buf = bytearray(width * full * 3)
+    for n, (pic, text, group) in enumerate(frames):
+        x, y = (n % cols) * w, (n // cols) * (h + BAR)
+        paper, ink = ((255, 216, 74), (0, 0, 0)) if group % 2 else ((255, 255, 255), (0, 0, 0))
+        for k in range(BAR):
+            i = ((y + k) * width + x) * 3
+            buf[i:i + w * 3] = bytes(paper) * w
+        stamp(buf, width, x + 1, y + 1, text, bytes(ink))
+        for k in range(h):
+            i = ((y + BAR + k) * width + x) * 3
+            buf[i:i + w * 3] = pic[k * w * 3:(k + 1) * w * 3]
+    data, err = run([tool("ffmpeg"), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{full}",
+                     "-i", "-", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-frames:v", "1", "-q:v", "4",
+                     "-f", "mjpeg", "-"], data=bytes(buf))
+    if err:
+        raise Stop(f"Could not write a sheet: {err}")
+    write_atomic(path, data)
+
+
+def clock(t):
+    return f"{t:.1f}" if t < 1000 else f"{t:.0f}"
+
+
+def load_cells(pr, r):
+    w, h = CELLS[shape(r)]
+    with open(pr.cells(r["id"]), "rb") as f:
+        raw = zlib.decompress(f.read())
+    return [raw[i:i + w * h * 3] for i in range(0, len(raw), w * h * 3)]
+
+
+def cmd_sheets(pr, a):
+    pr.need_consent()
+    ready = pr.db.execute("select * from files where status='ready' order by id").fetchall()
+    if any(r["kind"] == "photo" and not r["checked"] for r in ready) and not a.photos_unchecked:
+        ready = [r for r in ready if r["kind"] == "video" or r["checked"]]
+        say("Photos are held back until the person has used the `check` page, because photos often include "
+            "ID documents and bank cards. Only pass --photos-unchecked if they said to skip that.")
+    made = []
+    for form, cell in CELLS.items():
+        rows = [r for r in ready if shape(r) == form]
+        room = (SHEET_W // cell[0]) * (SHEET_H // (cell[1] + BAR))
+        page, ids = [], []
+
+        def flush():
+            if not page:
+                return
+            last = pr.db.execute("select max(name) from sheets").fetchone()[0]
+            n = max(pr.get("last_sheet", 0), int(last[6:]) if last else 0) + 1
+            name = f"sheet-{n:05d}"
+            save_sheet(pr.path("sheets", name + ".jpg"), page, cell)
+            pr.db.execute("insert into sheets(name,ids) values(?,?)", (name, json.dumps(sorted(set(ids)))))
+            pr.set("last_sheet", n)
+            made.append(name)
+            page.clear()
+            ids.clear()
+
+        for g, r in enumerate(rows):
+            pics = list(zip(load_cells(pr, r), json.loads(r["frames"])))
+            if page and len(page) + len(pics) > room:  # keep each file on one sheet where it fits
+                flush()
+                pr.db.commit()
+            while pics:
+                part, pics = pics[:room - len(page)], pics[room - len(page):]
+                for pic, t in part:
+                    text = label(r) + ("" if r["kind"] == "photo" else " " + clock(t))
+                    page.append((pic, text[:cell[0] // 12], g))
+                ids.append(r["id"])
+                if pics:
+                    flush()
+            pr.db.execute("update files set status='sheet' where id=?", (r["id"],))
+        flush()
+        pr.db.commit()
+        for r in rows:
+            pr.drop_cells(r["id"])
+    say(f"Made {len(made)} sheets.")
+    next_sheets(pr)
+
+
+def next_sheets(pr, most=5):
+    rows = pr.db.execute("select name from sheets where reviewed=0 order by name").fetchall()
+    if rows:
+        say(f"{len(rows)} sheets to look at. Next:")
+        for r in rows[:most]:
+            say("  " + pr.path("sheets", r["name"] + ".jpg"))
+    return len(rows)
+
+
+def cmd_strip(pr, a):
+    """A closer look at one stretch, to find the second where the movement starts."""
+    pr.need_consent()
+    r = pr.file(file_id(a.id))
+    if r["status"] == "skipped":
+        raise Stop(f"{label(r)} was left out ({r['reason']}).")
+    if r["kind"] == "photo":
+        raise Stop("Photos have no timeline.")
+    start, stop = max(0, a.start), min(a.to, r["duration"])
+    if stop <= start:
+        raise Stop(f"That range is empty. {label(r)} is {r['duration']:.1f} s long.")
+    n = min(24, max(2, round((stop - start) * a.fps)))
+    cell = {"tall": (220, 390), "wide": (440, 248), "square": (330, 330)}[shape(r)]
+    times = [round(min(start + i * (stop - start) / n, r["duration"] - .15), 2) for i in range(n)]
+    got = [g for g in each(lambda t: grab(pr, r, t, cell), times, workers()) if g]
+    if not got:
+        raise Stop("No frames could be read there.")
+    out = pr.path("strips", f"{label(r)}-{start:g}-{stop:g}.jpg")
+    save_sheet(out, [(g["pic"], label(r) + " " + f"{g['t']:.2f}", 0) for g in got], cell)
+    say(out)
+
+
+# ---------- moments ----------
+
+def cmd_moments(pr, a):
+    raw = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8").read()
+    try:
+        d = json.loads(raw)
+    except ValueError as e:
+        raise Stop(f"That is not valid JSON: {e}")
+    if not isinstance(d, dict):
+        raise Stop("Expected an object with sheets and moments.")
+    rows, problems = [], []
+    names = [str(s).replace(".jpg", "") for s in d.get("sheets", [])]
+    for s in names:
+        if not pr.db.execute("select 1 from sheets where name=?", (s,)).fetchone():
+            problems.append(f"unknown sheet {s}")
+    for n, m in enumerate(d.get("moments", []), 1):
+        try:
+            r = pr.file(file_id(m["id"]))
+            for k in ("what", "bucket", "emotion"):
+                if not str(m.get(k, "")).strip():
+                    raise Stop(f"'{k}' is missing")
+            if not isinstance(m.get("good_for"), list) or not m["good_for"]:
+                raise Stop("'good_for' must be a list of 2 to 4 phrases")
+            if r["status"] == "skipped":
+                raise Stop(f"file was left out ({r['reason']})")
+            if m.get("rotate", 0) not in (0, 90, 180, 270):
+                raise Stop("'rotate' must be 90, 180 or 270")
+            if r["kind"] == "photo":
+                t0 = t1 = 0
+            else:
+                t0, t1 = round(float(m["from"]), 2), round(min(float(m["to"]), r["duration"]), 2)
+                if t0 < 0 or not .8 <= t1 - t0 <= 30:
+                    raise Stop(f"{t0} to {t1} s is not a 0.8 to 30 second stretch of a {r['duration']:.1f} s video")
+            keep = {k: m[k] for k in ("what", "bucket", "emotion", "good_for", "not_for", "rotate", "people") if m.get(k)}
+            rows.append((r["id"], t0, t1, json.dumps(keep, ensure_ascii=False)))
+        except (Stop, KeyError, TypeError, ValueError) as e:
+            problems.append(f"moment {n} ({m.get('id') if isinstance(m, dict) else m}): "
+                            + (f"{e} is missing" if isinstance(e, KeyError) else str(e)))
+    if problems:
+        raise Stop("Nothing was saved. Fix these and send it again:\n  " + "\n  ".join(problems))
+    for r in rows:  # sending the same moment again updates its words and keeps its number
+        pr.db.execute("insert into moments(file,start,stop,data) values(?,?,?,?) "
+                      "on conflict(file,start,stop) do update set data=excluded.data", r)
+    pr.db.executemany("update sheets set reviewed=1 where name=?", [(s,) for s in names])
+    pr.db.commit()
+    say(f"Saved {len(rows)} moments and marked {len(names)} sheets as done.")
+    if not next_sheets(pr):
+        say("No sheets left in this batch.")
+
+
+def moment_rows(pr):
+    return pr.db.execute("""select m.id mid, m.start, m.stop, m.data, f.* from moments m join files f on f.id=m.file
+                            where f.status<>'skipped' order by f.kind='photo', m.id""").fetchall()
+
+
+def video_filter(pr, r, m, longest, vertical=False):
+    turn = {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(m.get("rotate"), "")
+    w, h = (r["h"], r["w"]) if m.get("rotate") in (90, 270) else (r["w"], r["h"])
+    crop = ""
+    if vertical:
+        vw, vh = longest * 9 // 16 // 2 * 2, longest
+        size, crop = f"scale={vw}:{vh}:force_original_aspect_ratio=increase", f"crop={vw}:{vh},"
+    else:
+        k = min(1, longest / max(w, h))
+        size = f"scale={max(2, round(w * k / 2) * 2)}:{max(2, round(h * k / 2) * 2)}"
+    # The last step relabels the picture as ordinary colour, so players do not treat it as HDR.
+    return (f"{colour(pr, r)}{turn}{size}:out_color_matrix=bt709:out_range=tv,{crop}setsar=1,format=yuv420p,"
+            "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709")
+
+
+def encode(pr, r, m, t0, t1, out, longest, crf, preset, sound=False, vertical=False):
+    fps = min(60, r["fps"] or 30)
+    fps = min((24, 25, 30, 50, 60), key=lambda f: abs(f - fps))
+    part = out + ".part.mp4"
+    _, err = run([tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{t0:.3f}", "-i", r["path"], "-t", f"{t1 - t0:.3f}",
+                  "-map", "0:v:0", *(["-map", "0:a:0?", "-c:a", "aac", "-b:a", "160k"] if sound else ["-an"]),
+                  "-vf", f"{video_filter(pr, r, m, longest, vertical)},fps={fps}",
+                  "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+                  "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                  "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", part],
+                 cwd=pr.home, timeout=600)
+    if err or not os.path.exists(part) or os.path.getsize(part) < 1000:
+        if os.path.exists(part):
+            os.remove(part)
+        return err or "no picture came out"
+    os.replace(part, out)
+    return ""
+
+
+def photo_out(pr, r, m, out, longest):
+    with tempfile.TemporaryDirectory() as tmp:
+        src, orient = photo_input(r, tmp)
+        turn = ",".join(x for x in (TURN.get(orient), {90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
+                                    .get(m.get("rotate"))) if x)
+        size = f"scale='min({longest},iw)':'min({longest},ih)':force_original_aspect_ratio=decrease"
+        data, err = run([tool("ffmpeg"), "-v", "error", "-noautorotate", "-i", src, "-vf",
+                         (turn + "," if turn else "") + size, "-map_metadata", "-1", "-frames:v", "1", "-q:v", "2",
+                         "-f", "mjpeg", "-"])
+    if err or not data:
+        return err or "no picture came out"
+    write_atomic(out, data)
+    return ""
+
+
+def make_previews(pr):
+    todo = []
+    for r in moment_rows(pr):
+        m = json.loads(r["data"])
+        key = hashlib.sha256(f"{r['path']}|{r['start']}|{r['stop']}|{m.get('rotate', 0)}".encode()).hexdigest()[:10]
+        out = pr.path("previews", f"m{r['mid']}-{key}" + (".jpg" if r["kind"] == "photo" else ".mp4"))
+        todo.append((r, m, out))
+    need = [x for x in todo if not os.path.exists(x[2])]
+    for kind in {x[0]["hdr"] for x in need if x[0]["hdr"]}:
+        hdr_table(pr, kind)
+
+    def work(x):
+        r, m, out = x
+        if not os.path.exists(r["path"]):
+            return "the original is not reachable"
+        return (photo_out(pr, r, m, out, 1280) if r["kind"] == "photo"
+                else encode(pr, r, m, r["start"], r["stop"], out, 960, 26, "veryfast"))
+
+    if need:
+        say(f"Making {len(need)} small previews...")
+    for (r, _, _), err in zip(need, each(work, need, workers())):
+        if err:
+            say(f"  m{r['mid']} ({label(r)}): {err}")
+    return [x for x in todo if os.path.exists(x[2])]
+
+
+# ---------- the local pages ----------
+
+class Pages(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, routes, posts):
+        self.routes, self.posts, self.token = routes, posts, secrets.token_urlsafe(16)
+        self.lock, self.finished = threading.Lock(), False
+        super().__init__(("127.0.0.1", port), Handler)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def allowed(self):
+        """Only this page, on this computer: checks the host, the origin and a one-time key in the address."""
+        port = self.server.server_address[1]
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") not in hosts or (origin and origin not in {"http://" + h for h in hosts}):
+            return None
+        parts = urllib.parse.urlsplit(self.path).path.split("/", 2)
+        if len(parts) < 3 or not hmac.compare_digest(parts[1].encode(), self.server.token.encode()):
+            return None
+        return "/" + parts[2]
+
+    def reply(self, code, body=b"", kind="application/json", extra=()):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; "
+                                                    "script-src 'unsafe-inline'; img-src 'self'; media-src 'self'")
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.allowed()
+        if path is None:
+            return self.reply(403, b"{}")
+        for prefix, fn in self.server.routes:
+            if path == prefix or (prefix.endswith("/") and prefix != "/" and path.startswith(prefix)):
+                with self.server.lock:
+                    got = fn(path[len(prefix):])
+                if got is None:
+                    break
+                body, kind = got
+                return self.send_file(body, kind) if isinstance(body, str) else self.reply(200, body, kind)
+        self.reply(404, b"{}")
+
+    def send_file(self, path, kind):
+        """Browsers, Safari above all, need byte ranges to play video."""
+        size = os.path.getsize(path)
+        a, b, code, extra = 0, size - 1, 200, [("Accept-Ranges", "bytes")]
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                a, b = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+            else:
+                a = max(0, size - int(m.group(2)))
+            if a > b:
+                return self.reply(416, b"", kind, [("Content-Range", f"bytes */{size}")])
+            code = 206
+            extra.append(("Content-Range", f"bytes {a}-{b}/{size}"))
+        with open(path, "rb") as f:
+            f.seek(a)
+            body = f.read(b - a + 1)
+        try:
+            self.reply(code, body, kind, extra)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        path = self.allowed()
+        length = int(self.headers.get("Content-Length") or 0)
+        if path is None or length > 1_000_000:
+            self.close_connection = True
+            return self.reply(403, b"{}")
+        body = self.rfile.read(length)
+        fn = self.server.posts.get(path)
+        if not fn:
+            return self.reply(404, b"{}")
+        try:
+            with self.server.lock:
+                out = fn(json.loads(body or b"{}"))
+            self.reply(200, json.dumps(out).encode())
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.reply(400, b"{}")
+        if self.server.finished:
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+
+def serve(server, name, open_it):
+    url = f"http://127.0.0.1:{server.server_address[1]}/{server.token}/"
+    say(f"{name}: {url}\nIt runs only on this computer. Leave this command running until the person clicks Finish.")
+    if open_it:
+        webbrowser.open(url)
+    try:
+        server.serve_forever(poll_interval=.2)
+    except KeyboardInterrupt:
+        pass
+    server.server_close()
+
+
+def page(name):
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", name)
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def cmd_pick(pr, a):
+    clips = make_previews(pr)
+    if not clips:
+        raise Stop("There are no moments to show yet.")
+    media = {f"m{r['mid']}": out for r, _, out in clips}
+    info = [{"id": f"m{r['mid']}", "photo": r["kind"] == "photo", "what": m["what"], "bucket": m["bucket"],
+             "emotion": m["emotion"], "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
+             "file": label(r)} for r, m, _ in clips]
+
+    def state(_):
+        return json.dumps({"clips": info, "choices": pr.choices()}).encode(), "application/json"
+
+    def clip(cid):
+        p = media.get(cid)
+        return (p, "image/jpeg" if p.endswith(".jpg") else "video/mp4") if p else None
+
+    def choose(d):
+        if d["id"] not in media or d.get("keep") not in (True, False, None):
+            raise ValueError
+        c = pr.choices()
+        c.pop(d["id"], None)
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")
+        if d["keep"] is not None:  # None means undo
+            c[d["id"]] = {"keep": d["keep"], "at": now}
+        write_json(pr.path("choices.json"), c)
+        return {"at": now}
+
+    def finish(_):
+        server.finished = True
+        return {"done": True}
+
+    server = Pages(a.port, [("/", lambda _: (page("picker.html"), "text/html; charset=utf-8")), ("/state", state),
+                            ("/clip/", clip)], {"/choose": choose, "/finish": finish})
+    serve(server, "Picker", a.open)
+    c = pr.choices()
+    say(f"Kept {sum(c[k]['keep'] for k in media if k in c)}, said no to "
+        f"{sum(not c[k]['keep'] for k in media if k in c)}, {sum(k not in c for k in media)} still to decide. "
+        f"Saved in {pr.path('choices.json')}")
+
+
+def bitmap(w, h, rgb):
+    """Raw pixels as a BMP, which every browser can show."""
+    pad = b"\0" * (-w * 3 % 4)
+    bgr = bytearray(rgb)
+    bgr[0::3], bgr[2::3] = rgb[2::3], rgb[0::3]
+    rows = b"".join(bytes(bgr[y * w * 3:(y + 1) * w * 3]) + pad for y in range(h - 1, -1, -1))
+    return (b"BM" + struct.pack("<IHHI", 54 + len(rows), 0, 0, 54)
+            + struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(rows), 2835, 2835, 0, 0) + rows)
+
+
+def cmd_check(pr, a):
+    rows = {r["id"]: dict(r) for r in pr.db.execute("select * from files where status='ready' order by kind, id")}
+    if not rows:
+        raise Stop("Nothing to check. Run `stills` first.")
+
+    def state(_):
+        return json.dumps([{"id": i, "name": label(r), "file": r["rel"], "date": r["date"]}
+                           for i, r in rows.items()]).encode(), "application/json"
+
+    def thumb(i):
+        r = rows.get(int(i)) if i.isdigit() else None
+        if not r:
+            return None
+        w, h = CELLS[shape(r)]
+        pics = load_cells(pr, r)
+        n = min(len(pics), 4)
+        pics = [pics[k * len(pics) // n] for k in range(n)]
+        wide = b"".join(p[y * w * 3:(y + 1) * w * 3] for y in range(h) for p in pics)
+        return bitmap(w * n, h, wide), "image/bmp"
+
+    hidden = []
+
+    def finish(d):
+        hidden.extend(i for i in d["hide"] if i in rows)
+        server.finished = True
+        return {"done": True}
+
+    server = Pages(a.port, [("/", lambda _: (page("check.html"), "text/html; charset=utf-8")), ("/state", state),
+                            ("/thumb/", thumb)], {"/finish": finish})
+    serve(server, "Private check", a.open)
+    if not server.finished:
+        raise Stop("The check was closed before Finish, so nothing changed.")
+    for i in hidden:
+        leave_out(pr, i, "hidden by the person")
+    pr.db.executemany("update files set checked=1 where id=?", [(i,) for i in rows])  # later batches need their own
+    pr.db.commit()
+    say(f"Hid {len(hidden)} of {len(rows)} files. They will not be shown to the AI.")
+
+
+# ---------- the library ----------
+
+FIELDS = ["file", "kind", "description", "bucket", "emotion", "good_for", "not_for", "people", "date", "date_from",
+          "seconds", "movement_from", "movement_to", "width", "height", "source", "source_from", "source_to"]
+LIB_README = """# My B-roll
+
+Short clips cut from my own footage. The originals were not changed.
+
+- `catalog.json` describes every clip. `catalog.csv` is the same list for a spreadsheet.
+- `good_for` lists the kinds of script lines a clip suits, `not_for` the ones it does not.
+- `movement_from` is the second inside the clip where the action starts. Cut in there.
+- `source`, `source_from` and `source_to` say which original a clip came from, in seconds.
+
+AI agents: read `catalog.json` first. Pick a clip that shows what the line says and whose emotion matches it.
+If nothing fits, say so.
+"""
+
+
+def cmd_cut(pr, a):
+    if a.spare < 0:
+        raise Stop("--spare cannot be negative.")
+    lib = os.path.abspath(os.path.expanduser(a.library or pr.get("library") or pr.path("library")))
+    os.makedirs(lib, exist_ok=True)
+    cat_path = os.path.join(lib, "catalog.json")
+    if not os.path.exists(os.path.join(lib, MARKER)):
+        if os.listdir(lib):
+            raise Stop(f"{lib} already has other files in it. Choose a new or empty folder with --library.")
+        write_atomic(os.path.join(lib, MARKER), "Made by broll-finder. Scans skip this folder.\n")
+    pr.set("library", lib)
+    cat = read_json(cat_path, {"version": 1, "clips": []})
+    have = {(c["source"], c["pick_from"], c["pick_to"]) for c in cat["clips"]
+            if os.path.exists(os.path.join(lib, c["file"]))}
+    cat["clips"] = [c for c in cat["clips"] if (c["source"], c["pick_from"], c["pick_to"]) in have]
+    used = {c["file"].lower() for c in cat["clips"]}
+    choices, jobs = pr.choices(), []
+    for r in moment_rows(pr):
+        if not choices.get(f"m{r['mid']}", {}).get("keep") or (r["path"], r["start"], r["stop"]) in have:
+            continue
+        m = json.loads(r["data"])
+        date = r["date"] if r["date_from"] != "file" else None
+        ext = ".jpg" if r["kind"] == "photo" else ".mp4"
+        base = f"{slug(m['bucket'], 40)}/{slug(m['what'])}__{slug(m['emotion'], 24)}__{date or 'undated'}"
+        name, n = base + ext, 2
+        while name.lower() in used or os.path.exists(os.path.join(lib, name)):
+            name, n = f"{base}-{n}{ext}", n + 1
+        used.add(name.lower())
+        jobs.append((r, m, name, date))
+    for kind in {x[0]["hdr"] for x in jobs if x[0]["hdr"]}:
+        hdr_table(pr, kind)
+
+    def work(x):
+        r, m, name, date = x
+        out = os.path.join(lib, name)
+        try:
+            st = os.stat(r["path"])
+        except OSError:
+            return None, "the original is not reachable"
+        if st.st_size != r["size"]:
+            return None, "the original changed since the scan; scan again"
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        t0, t1 = max(0, r["start"] - a.spare), min(r["duration"] or 0, r["stop"] + a.spare)
+        if r["kind"] == "photo":
+            err = photo_out(pr, r, m, out, 4096)
+        else:
+            err = encode(pr, r, m, t0, t1, out, 1920, 18, "medium", a.sound, a.vertical)
+        if err:
+            return None, err
+        q = probe(out, r["kind"])
+        photo = r["kind"] == "photo"
+        return dict(file=name, kind=r["kind"], description=m["what"], bucket=m["bucket"], emotion=m["emotion"],
+                    good_for=m["good_for"], not_for=m.get("not_for", []), people=m.get("people", ""), date=date,
+                    date_from=r["date_from"] if date else None,
+                    seconds=None if photo else round(q["duration"], 2),
+                    movement_from=None if photo else round(r["start"] - t0, 2),
+                    movement_to=None if photo else round(min(r["stop"] - t0, q["duration"]), 2),
+                    width=q["w"], height=q["h"], source=r["path"], source_from=None if photo else round(t0, 2),
+                    source_to=None if photo else round(t1, 2), pick_from=r["start"], pick_to=r["stop"]), ""
+
+    made, failed = 0, []
+    for (r, _, _, _), (entry, err) in zip(jobs, each(work, jobs, workers() // 2)):
+        if err:
+            failed.append(f"m{r['mid']} ({label(r)}): {err}")
+            continue
+        cat["clips"].append(entry)
+        made += 1
+        write_json(cat_path, cat)  # after every clip, so it can be stopped and continued
+    write_json(cat_path, cat)
+    with open(os.path.join(lib, "catalog.csv"), "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(FIELDS)
+        for c in cat["clips"]:
+            w.writerow([csv_cell(c.get(k)) for k in FIELDS])
+    if not os.path.exists(os.path.join(lib, "README.md")):
+        write_atomic(os.path.join(lib, "README.md"), LIB_README)
+    say(f"Cut {made} new clips. The library has {len(cat['clips'])}: {lib}")
+    for x in failed:
+        say("  not cut: " + x)
+
+
+def csv_cell(v):
+    v = "; ".join(map(str, v)) if isinstance(v, list) else "" if v is None else v
+    return "'" + v if isinstance(v, str) and v[:1] in "=+-@" and v else v  # spreadsheets would run it as a formula
+
+
+COMMON = set("a an the and or but if of to in on at for with from by is are was were be been it its this that i my me "
+             "we our you your he she they them his her their so as not no do did does have has had just very can will "
+             "would could about into out up when what who how there here than then too all get got".split())
+
+
+def words(text):
+    out = []
+    for w in re.findall(r"\w+", str(text).lower()):
+        if w in COMMON or len(w) < 2:
+            continue
+        for end in ("ing", "ed", "es", "s"):
+            if w.endswith(end) and len(w) - len(end) >= 3:
+                w = w[:-len(end)]
+                break
+        out.append(w[:-1] if len(w) > 4 and w[-1] == "e" else w)
+    return out
+
+
+def cmd_find(pr, a):
+    lib = os.path.abspath(os.path.expanduser(a.library or pr.get("library") or pr.path("library")))
+    cat = read_json(os.path.join(lib, "catalog.json"), None)
+    if not cat or not cat["clips"]:
+        raise Stop(f"There is no catalog in {lib} yet.")
+    clips = cat["clips"]
+    docs = [{**{w: 1 for w in words(" ".join([c["bucket"], c["file"].replace("/", " ")]))},
+             **{w: 2 for w in words(c["description"] + " " + c["emotion"])},
+             **{w: 3 for w in words(" ".join(c["good_for"]))}} for c in clips]
+    seen = {}
+    for d in docs:
+        for w in d:
+            seen[w] = seen.get(w, 0) + 1
+    q = set(words(a.line or ""))
+    ranked = sorted(((sum(d[w] * math.log(1 + len(clips) / seen[w]) for w in q if w in d), i)
+                     for i, d in enumerate(docs)), key=lambda x: (-x[0], x[1]))
+    if a.line and not a.all:
+        ranked = [x for x in ranked if x[0] > 0][:a.top]
+        if not ranked:
+            say("No clip shares a word with that line. Run `find --all` and judge by meaning.")
+    for s, i in ranked:
+        c = clips[i]
+        say(json.dumps({"score": round(s, 1), "file": os.path.join(lib, c["file"]), "shows": c["description"],
+                        "emotion": c["emotion"], "good_for": c["good_for"], "not_for": c["not_for"],
+                        "date": c["date"], "cut_in_at": c["movement_from"], "seconds": c["seconds"]},
+                       ensure_ascii=False))
+
+
+# ---------- status ----------
+
+def show_status(pr):
+    say("Files: " + ", ".join(f"{n} {name}" for name, n in (
+        ("waiting for stills", pr.count("status='new'")), ("with stills ready", pr.count("status='ready'")),
+        ("on sheets", pr.count("status='sheet'")), ("left out", pr.count("status='skipped'")))))
+    for r in pr.db.execute("select reason, count(*) n from files where status='skipped' group by reason order by n desc"):
+        say(f"  left out: {r['n']} {r['reason']}")
+
+
+def show_estimate(pr, every=2.0, most=40):
+    rows = pr.db.execute("select * from files where status in ('new','ready')").fetchall()
+    room = {k: (SHEET_W // w) * (SHEET_H // (h + BAR)) for k, (w, h) in CELLS.items()}
+    stills, new, load = 0, 0, dict.fromkeys(CELLS, 0)
+    for r in rows:
+        n = 1 if r["kind"] == "photo" else (len(json.loads(r["frames"])) if r["frames"] and r["status"] == "ready"
+                                            else len(sample_times(r["duration"], every, most)))
+        stills += n
+        new += n if r["status"] == "new" else 0
+        load[shape(r)] += n
+    sheets = sum(math.ceil(n / room[k]) for k, n in load.items())
+    rate = pr.get("seconds_per_still")
+    mins = new * (rate or .25) / 60
+    say(f"Estimate for {len(rows)} files, {sum(r['duration'] or 0 for r in rows) / 3600:.1f} hours of video:")
+    say(f"  this computer: about {max(1, math.ceil(mins))} min to take {new} stills"
+        + ("" if rate else " (a guess until the first batch is timed)"))
+    say(f"  AI: up to {sheets} sheets, about {sheets * TOKENS_PER_SHEET[0]:,} to {sheets * TOKENS_PER_SHEET[1]:,} "
+        "tokens to look at them once, plus closer looks and writing")
+
+
+def cmd_status(pr, a):
+    say(f"Folder: {pr.home}")
+    show_status(pr)
+    waiting = next_sheets(pr)
+    c, ms = pr.choices(), moment_rows(pr)
+    say(f"Moments: {len(ms)} found, {sum(1 for r in ms if c.get('m%d' % r['mid'], {}).get('keep'))} kept, "
+        f"{sum('m%d' % r['mid'] not in c for r in ms)} waiting for a choice")
+    say(f"Agreed to show stills to the AI: {'yes' if pr.get('consent') else 'NOT YET'}")
+    if pr.count("status in ('new','ready')"):
+        show_estimate(pr)
+    step = ("look at the sheets above, then `moments`" if waiting else "`check` (optional), then `sheets`"
+            if pr.count("status='ready'") else "`stills`" if pr.count("status='new'") else
+            "`pick`" if any("m%d" % r["mid"] not in c for r in ms) else "`cut`, then `find`" if ms else "`scan`")
+    say("Next: " + step)
+
+
+def cmd_list(pr, a):
+    q = "select * from files" + (" where status='skipped'" if a.skipped else "")
+    for r in pr.db.execute(q + " order by id"):
+        if a.reason and a.reason != r["reason"]:
+            continue
+        # A private file's name can say a lot, so it is only printed when asked for.
+        hide = r["reason"] in ("private name", "excluded", "hidden by the person") and not a.names
+        say(f"{label(r)}\t{r['status']}\t{r['reason'] or ''}\t{r['date']}\t{(r['duration'] or 0):.1f}s\t"
+            + ("(name hidden)" if hide else r["rel"]))
+
+
+def cmd_clean(pr, a):
+    """Delete the stills and previews this tool made. Choices, the project and the library stay."""
+    for d in ("sheets", "strips", "previews"):
+        for f in os.listdir(pr.path(d)):
+            keep = d == "sheets" and pr.db.execute("select 1 from sheets where name=? and reviewed=0",
+                                                   (f[:-4],)).fetchone()
+            if not keep:
+                os.remove(pr.path(d, f))
+    say("Deleted viewed sheets, close-ups and previews.")
+
+
+def cmd_doctor(pr, a):
+    for t in ("ffmpeg", "ffprobe"):
+        say(f"{t}: {run([tool(t), '-version'])[0].decode().splitlines()[0]}")
+    enc = run([tool("ffmpeg"), "-hide_banner", "-encoders"])[0]
+    if b"libx264" not in enc:
+        raise Stop("This ffmpeg cannot write H.264 (no libx264). Install the full build.")
+    say(f"python: {sys.version.split()[0]}\nHEIC photos: {'yes' if heic_tool() else 'no (will be left out)'}\nReady.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--home", default=os.environ.get("BROLL_HOME", "~/broll-finder"), help="where the work is kept")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+
+    def add(name, fn, text):
+        s = sub.add_parser(name, help=text, description=text)
+        s.set_defaults(fn=fn)
+        return s
+
+    def rules(s):
+        s.add_argument("--exclude", action="append", metavar="NAME",
+                       help="folder, file pattern or app to leave out, e.g. Family, '*.avi', whatsapp")
+        s.add_argument("--after", metavar="YYYY-MM-DD", help="only files from this day on")
+        s.add_argument("--before", metavar="YYYY-MM-DD", help="only files up to this day")
+        s.add_argument("--exclude-dates", action="append", metavar="FROM..TO", help="leave out a day or a range")
+
+    add("doctor", cmd_doctor, "check that ffmpeg works")
+    s = add("scan", cmd_scan, "list the videos in a folder and estimate the work")
+    s.add_argument("folder", nargs="+")
+    s.add_argument("--photos", action="store_true", help="also include photos")
+    rules(s)
+    s = add("exclude", cmd_exclude, "leave out more folders, apps, dates or files")
+    rules(s)
+    s.add_argument("--id", action="append", help="one file, e.g. v12")
+    s = add("restore", cmd_restore, "bring back files that were left out")
+    s.add_argument("id", nargs="+")
+    s = add("consent", cmd_consent, "record that the person agreed to show stills to the AI")
+    s.add_argument("--agreed", action="store_true")
+    s = add("stills", cmd_stills, "take small stills on this computer and drop unusable files")
+    s.add_argument("--batch", type=int, default=100, help="files per run (default 100)")
+    s.add_argument("--minutes", type=float, default=0, help="stop starting new files after this long")
+    s.add_argument("--every", type=float, default=2, help="seconds between stills (default 2)")
+    s.add_argument("--max-per-video", type=int, default=40)
+    s = add("check", cmd_check, "a local page where the person hides private files before the AI sees anything")
+    s.add_argument("--port", type=int, default=0)
+    s.add_argument("--open", action="store_true", help="open the browser")
+    s = add("sheets", cmd_sheets, "put the stills on contact sheets for the AI")
+    s.add_argument("--photos-unchecked", action="store_true")
+    s = add("strip", cmd_strip, "a closer look at part of one video")
+    s.add_argument("id")
+    s.add_argument("--from", dest="start", type=float, required=True)
+    s.add_argument("--to", type=float, required=True)
+    s.add_argument("--fps", type=float, default=3)
+    s = add("moments", cmd_moments, "save the moments found on the sheets (JSON file, or - for stdin)")
+    s.add_argument("file")
+    s = add("pick", cmd_pick, "a local page: right arrow keeps, left rejects, up undoes")
+    s.add_argument("--port", type=int, default=0)
+    s.add_argument("--open", action="store_true", help="open the browser")
+    s = add("cut", cmd_cut, "cut the kept moments into the library")
+    s.add_argument("--library", help="folder for the clips (default: library inside the home folder)")
+    s.add_argument("--spare", type=float, default=0, help="extra seconds before and after (default 0)")
+    s.add_argument("--sound", action="store_true", help="keep the sound (default: silent)")
+    s.add_argument("--vertical", action="store_true", help="crop everything to 9:16")
+    s = add("find", cmd_find, "search the library for a script line")
+    s.add_argument("line", nargs="?")
+    s.add_argument("--library")
+    s.add_argument("--top", type=int, default=12)
+    s.add_argument("--all", action="store_true", help="list every clip, best word matches first")
+    add("status", cmd_status, "where things stand and what to do next")
+    s = add("list", cmd_list, "list files")
+    s.add_argument("--skipped", action="store_true")
+    s.add_argument("--reason")
+    s.add_argument("--names", action="store_true", help="also show the names of private files")
+    add("clean", cmd_clean, "delete stills and previews that are no longer needed")
+    a = p.parse_args()
+    try:
+        a.fn(Project(a.home), a)
+    except Stop as e:
+        sys.exit(str(e))
+    except KeyboardInterrupt:
+        sys.exit("Stopped. Run the same command again to continue.")
+
+
+if __name__ == "__main__":
+    main()

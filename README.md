@@ -55,7 +55,20 @@ Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook 
 | [`hook-vault`](skills/hook-vault/SKILL.md) | Writes opening lines from 100 hook templates taken from real viral posts on TikTok, Reels, Shorts, LinkedIn and X. |
 | [`analyze-my-posts`](skills/analyze-my-posts/SKILL.md) | Finds which of your posts beat or missed your usual views, then discovers the hooks and formats behind them from your own posts, watching the videos when your agent can. |
 | [`viral-formats`](skills/viral-formats/SKILL.md) | Picks and scripts a video format from 49 formats ranked by how consistently they go viral, each with a real example. |
+| [`broll-finder`](skills/broll-finder/SKILL.md) | Finds B-roll in your own videos: point it at a folder, keep or reject each clip with the arrow keys, and get a labelled library you can search by script line. Runs on your computer with ffmpeg and Python, no PostOnce account needed. |
 | [`postonce`](skills/postonce/SKILL.md) | The publishing workflow: pick accounts, upload media, schedule, set up automatic crossposting, confirm delivery and recover without duplicate posts. |
+
+### Find B-roll in your own footage
+
+```
+You:    Find B-roll in /Volumes/Phone backup. Skip WhatsApp.
+Agent:  Used the broll-finder skill. It lists the videos, takes small stills on
+        your computer and suggests moments. You press → to keep, ← to reject
+        and ↑ to undo. Kept clips are cut into a folder with plain names.
+You:    Find a clip for "nobody saw the work behind this".
+```
+
+It needs an agent that runs on your computer (Claude Code, Codex or Cursor), Python 3.9+ and [ffmpeg](https://ffmpeg.org/download.html). Your originals are never changed. Small stills go to the AI model you use, so your agent asks first and you choose what to leave out; full videos stay on your computer.
 
 ## Setup (about a minute)
 
@@ -109,6 +122,7 @@ Step-by-step: [Claude Code](https://postonce.to/integrations/claude-code?utm_sou
 - The posts, captions and media you ask your agent to publish are sent to PostOnce and on to the platforms you choose. Nothing is published without a request from you.
 - Media files you upload go straight to PostOnce's file storage through a short-lived signed upload link, then publish from there. Uploaded media is publicly reachable so the platforms can fetch it.
 - PostOnce stores your posts, media and connected account names so it can schedule them and show your publishing history. You can disconnect accounts and revoke access at any time in [PostOnce preferences](https://postonce.to/dashboard/preferences?utm_source=github&utm_campaign=skills).
+- `broll-finder` works on your computer. The small stills it takes are seen by the AI model your agent uses, after you agree. Nothing from it goes to PostOnce unless you ask to post a video.
 - The skills themselves run in your agent and send nothing anywhere else. The hook vault and viral formats data ship inside the plugin.
 
 Full details: [privacy policy](https://postonce.to/privacy-policy?utm_source=github&utm_campaign=skills) · [terms](https://postonce.to/tos?utm_source=github&utm_campaign=skills).
