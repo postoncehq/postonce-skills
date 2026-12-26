@@ -58,6 +58,8 @@ broll scan "/path/to/folder" --exclude Family --exclude whatsapp --exclude-dates
 - **Compare the counts** the scan prints with what the phone or app says it holds. Copied phone folders and photo lists are often incomplete, and files still in the cloud are left out. Tell the user if a lot is missing.
 - Rules are remembered. Add more at any time with `broll exclude`.
 
+**If the user already has a B-roll library**, even one made another way, run `broll used "/path/to/its/catalog.json"` first (JSON or CSV, or the folder it is in). It only reads the file, and leaves out the originals named there, so nobody is offered the same clip twice. A long video used once is left out whole; `broll restore` brings it back.
+
 The scan prints an estimate. **Tell the user the time and AI usage, and wait for a yes if it is more than about 10 sheets.** For a big archive, suggest one batch first; it gives real timings.
 
 **For a folder of finished clips, add `--label`.** It includes photos, screens and very short clips, and drops nothing for being dark, blurry or alike, because the user already chose them. The files are never moved, renamed or changed; the catalog points to them where they are.
@@ -127,7 +129,9 @@ With `--label`, leave out `from` and `to` to use the whole clip, or give them to
 
 Optional fields: `energy`, `beat`, `shot`, `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, `"text": true` when words are burned into the picture (captions and stickers from chat apps), and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. If your shell has no `<<`, save the JSON to a file and pass its path.
 
-**Keep the first round small.** Offer 5 or 6 clips that differ as much as possible: other scenes, close and wide, with and without the user. Then go to step 5 straight away. What they keep and reject tells you what to look for in the rest. Do the same when you start on a new event. In later rounds, spread the clips over the feelings list instead of offering more of what is easy to find, so the library can serve any script. With `--label` there is no first round, so show the user your first few labels instead.
+**Keep the first round small.** Offer 5 or 6 clips that differ as much as possible: other scenes, close and wide, with and without the user. Then go to step 5 straight away. What they keep and reject tells you what to look for in the rest. Do the same when you start on a new event. `broll pick` lists what was kept and what wasn't. Look for a pattern, such as big physical moments winning over quiet ones, and tell the user as a guess they can correct. Offer more of what they keep, but always mix in a few of another kind: one round is not their whole taste.
+
+In later rounds, spread the clips over the feelings list instead of offering more of what is easy to find, so the library can serve any script. With `--label` there is no first round, so show the user your first few labels instead.
 
 Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pick after each batch.
 

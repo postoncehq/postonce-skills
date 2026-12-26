@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 import webbrowser
 import zlib
@@ -357,6 +358,49 @@ def excluded(rel, patterns):
     return False
 
 
+def plain(path):
+    return unicodedata.normalize("NFC", path.replace("\\", "/")).strip("/").lower()
+
+
+def in_use(path, used):
+    """Is this file named in a library the person already has? used: full paths or the last parts of one."""
+    parts = plain(path).split("/")
+    return any("/".join(parts[i:]) in used for i in range(len(parts)))
+
+
+def cmd_used(pr, a):
+    """Read which originals another library already used, in any JSON or CSV catalog. Nothing in it is changed."""
+    p = os.path.abspath(os.path.expanduser(a.catalog))
+    files = [os.path.join(p, n) for n in sorted(os.listdir(p)) if n.lower().endswith((".json", ".csv"))] \
+        if os.path.isdir(p) else [p]
+    names = set()
+
+    def gather(x):
+        if isinstance(x, dict):
+            x = list(x.values())
+        if isinstance(x, list):
+            for y in x:
+                gather(y)
+        elif isinstance(x, str) and os.path.splitext(x)[1].lower() in VIDEO | PHOTO:
+            names.add(plain(x))
+
+    for f in files:
+        try:
+            with open(f, encoding="utf-8-sig", newline="") as fh:
+                gather(list(csv.reader(fh)) if f.lower().endswith(".csv") else json.load(fh))
+        except (OSError, ValueError) as e:
+            raise Stop(f"Could not read {f}: {e}")
+    if not names:
+        raise Stop("No video or photo names were found there. Give a catalog file, or the folder it is in.")
+    used = set(pr.get("used", [])) | names
+    pr.set("used", sorted(used))
+    busy = {r["id"] for r in moment_rows(pr)}
+    gone = [r["id"] for r in pr.db.execute("select * from files where status<>'skipped' and mode='find'")
+            if r["id"] not in busy and r["reason"] != "restored" and in_use(r["path"], used)]
+    leave_out(pr, gone, "already in a library")
+    say(f"Found {len(names)} file names there. Left out {len(gone)} files now; later scans skip them too.")
+
+
 def date_block(row, rules):
     """Why the date rules leave this file out, or None. Unknown dates stay out when rules are on."""
     if not any(rules.values()):
@@ -366,7 +410,9 @@ def date_block(row, rules):
         return "no reliable date"
     if (rules["after"] and d < rules["after"]) or (rules["before"] and d > rules["before"]):
         return "outside dates"
-    if any(a <= d <= b for a, b in rules["skip"]):
+    # A name can be in UTC and a day off the local date. When leaving days out, either one counts.
+    other = (name_date(os.path.basename(row["rel"])) or d)[:10]
+    if any(a <= x <= b for a, b in rules["skip"] for x in (d, other)):
         return "excluded"
     return None
 
@@ -436,21 +482,25 @@ def cmd_scan(pr, a):
                 seen += 1
                 todo.append((p, root, os.path.relpath(p, root), kind, st))
     old = {r["path"]: r for r in pr.db.execute("select * from files")}
-    fresh = []
+    used, fresh = set(pr.get("used", [])), []
 
-    def by_name(rel, kind):
+    def by_name(root, rel, kind):
         if excluded(rel, pats):
             return "excluded"
         if PRIVATE.search(rel):
             return "private name"
         if not screens and not a.label and (SCREEN.search(rel) or (kind == "photo" and rel.lower().endswith(".png"))):
             return "screen capture"
+        if used and not a.label and in_use(os.path.join(root, rel), used):
+            return "already in a library"
         return None
 
     for p, root, rel, kind, st in todo:
         r = old.get(p)
         if r and r["size"] == st.st_size and abs(r["mtime"] - st.st_mtime) < 1 and r["mode"] == mode:
-            why = by_name(rel, kind) or date_block(r, rules)
+            why = by_name(root, rel, kind) or date_block(r, rules)
+            if why == "already in a library" and r["status"] != "skipped":
+                continue  # `used` decided about this one already
             if why and r["reason"] != why and not (r["reason"] == "restored"):
                 leave_out(pr, r["id"], why)
                 continue
@@ -462,7 +512,7 @@ def cmd_scan(pr, a):
 
     def look(x):
         p, root, rel, kind, st = x
-        why = by_name(rel, kind)
+        why = by_name(root, rel, kind)
         if why:  # files left out by name are not even opened
             return x, {"error": why}
         if getattr(st, "st_flags", 0) & 0x40000000:  # still in iCloud: opening it would download it
@@ -487,7 +537,7 @@ def cmd_scan(pr, a):
                 q["taken"] = name_date(os.path.basename(p))
                 q["date_from"] = "name" if q["taken"] else "file"
                 q["date"] = (q["taken"] or "")[:10] or dt.date.fromtimestamp(st.st_mtime).isoformat()
-            why = q.get("error") or date_block(q, rules)
+            why = q.get("error") or date_block({**q, "rel": rel}, rules)
             if not why:
                 twin = pr.db.execute("select id from files where quick=? and path<>? and (status<>'skipped' or "
                                      "reason in (?,?))", (q["quick"], p, *PRIVATE_REASONS)).fetchone()
@@ -1508,7 +1558,7 @@ def cmd_pick(pr, a):
     told = []
     info = [{"id": f"m{r['mid']}", "photo": r["kind"] == "photo", "what": m["what"],
              "bucket": ("Proof · " if m.get("proof") else "") + m["bucket"], "library": m.get("library", ""), "feelings": m["feelings"],
-             "emotion": m["emotion"], "text": bool(m.get("text")), "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
+             "emotion": m["emotion"], "energy": m.get("energy", ""), "text": bool(m.get("text")), "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
              "file": label(r)} for r, m, _ in clips]
 
     def state(_):
@@ -1546,6 +1596,12 @@ def cmd_pick(pr, a):
     say(f"Kept {sum(c[k]['keep'] for k in media if k in c)}, said no to "
         f"{sum(not c[k]['keep'] for k in media if k in c)}, {sum(k not in c for k in media)} still to decide. "
         f"Saved in {pr.path('choices.json')}")
+    for keep, title in ((True, "Kept"), (False, "Not kept")):
+        some = [x for x in info if x["id"] in this_round and x["id"] in c and c[x["id"]]["keep"] == keep]
+        if some:
+            say(f"{title} this round:")
+        for x in some:
+            say(f"  {x['id']} {x['what']} ({', '.join([*x['feelings'], *([x['energy']] if x['energy'] else [])])})")
     c = [c[k]["keep"] for k in this_round if k in c]
     if told:
         say(f"Why, in their words: {feedback_text(told[-1])}")
@@ -1748,7 +1804,8 @@ def csv_cell(v):
 
 COMMON = set("a an the and or but if of to in on at for with from by is are was were be been it its this that i my me "
              "we our you your he she they them his her their so as not no do did does have has had just very can will "
-             "would could about into out up when what who how there here than then too all get got".split())
+             "would could about into out up when what who how there here than then too all get got "
+             "go goes going went keep keeps kept".split())
 
 
 def words(text):
@@ -1848,14 +1905,31 @@ def cmd_overview(pr, a):
             say("  nothing for: " + ", ".join(k for k in names if not n[k]))
 
 
+def shared_run(a, b):
+    """The longest run of words two phrases share, such as "got back up". Runs with only small words count as 0."""
+    x, y = (re.findall(r"[\w']+", t.lower().replace("\u2019", "'")) for t in (a, b))
+    best = 0
+    for i in range(len(x)):
+        for j in range(len(y)):
+            n = 0
+            while i + n < len(x) and j + n < len(y) and x[i + n] == y[j + n]:
+                n += 1
+            if n > best and words(" ".join(x[i:i + n])):
+                best = n
+    return best
+
+
 def line_feelings(line):
-    """The feelings a script line asks for. "I was not happy" does not ask for happy."""
+    """The feelings a script line asks for, in the order they come. "I was not happy" does not ask for happy."""
     text = " " + re.sub(r"[^\w'-]+", " ", line.lower().replace("\u2019", "'")) + " "
     stems, found = text.split(), []
     for name, f in feelings().items():
+        last = None
         for cue in f["lines"] + [name]:
             if " " in cue or "'" in cue or "-" in cue:
                 at = text.find(f" {cue} ")
+                if cue.endswith("going") and re.match(r" (up|down) ", text[at + len(cue) + 1:]):
+                    at = -1  # "the numbers keep going up" is not about a person
                 before = text[:at].split() if at >= 0 else None
             else:
                 want = words(cue)
@@ -1863,9 +1937,10 @@ def line_feelings(line):
                 before = stems[:i] if i is not None else None
             if before is not None and not any(w in ("not", "no", "never", "without") or w.endswith("n't")
                                               for w in before[-2:]):
-                found.append(name)
-                break
-    return found
+                last = max(last or 0, len(before))
+        if last is not None:
+            found.append((last, name))
+    return [name for _, name in sorted(found, key=lambda x: x[0])]
 
 
 def cmd_find(pr, a):
@@ -1894,8 +1969,15 @@ def cmd_find(pr, a):
             seen[w] = seen.get(w, 0) + 1
     q = set(words(a.line or ""))
     feel = 2.2 * math.log(1 + len(clips))  # a shared feeling beats one word that happens to match
-    ranked = sorted(((sum(d[w] * math.log(1 + len(clips) / seen[w]) for w in q if w in d)
-                      + feel * len(set(mood) & set(clips[i]["feelings"])), i)
+    # A line ends where it is heading: in "I failed and got back up", getting up counts most.
+    weight = {k: 1 if k == mood[-1] else .5 for k in mood}
+
+    def phrase(c):
+        n = max((shared_run(a.line, g) for g in c["good_for"]), default=0) if a.line else 0
+        return 2 * n if n >= 3 else 0
+
+    ranked = sorted(((sum(d[w] * math.log(1 + len(clips) / seen[w]) for w in q if w in d) + phrase(clips[i])
+                      + feel * sum(v for k, v in weight.items() if k in clips[i]["feelings"]), i)
                      for i, d in enumerate(docs)), key=lambda x: (-x[0], x[1]))
     if a.line and not a.all:
         ranked = [x for x in ranked if x[0] > 0][:a.top]
@@ -2026,6 +2108,8 @@ def main():
     s = add("exclude", cmd_exclude, "leave out more folders, apps, dates or files")
     rules(s)
     s.add_argument("--id", action="append", nargs="+", help="single files, e.g. v12 v15")
+    s = add("used", cmd_used, "skip originals that a library you already have was made from")
+    s.add_argument("catalog", help="its JSON or CSV catalog, or the folder that is in")
     s = add("restore", cmd_restore, "bring back files that were left out")
     s.add_argument("id", nargs="+")
     s = add("consent", cmd_consent, "record that the person agreed to show stills to the AI")

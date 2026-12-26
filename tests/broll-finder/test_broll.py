@@ -163,6 +163,26 @@ class Sorting(Base):
         self.assertEqual(f[os.path.join("trip", "hlg.mov")]["why"], "excluded")
         self.assertEqual(f["dark.mp4"]["why"], "no reliable date")
 
+    def test_used_elsewhere_and_dates_in_names(self):
+        cat = os.path.join(self.home, "their catalog.json")
+        with open(cat, "w") as fh:
+            json.dump({"clips": [{"file": "x/nice.mp4", "from_video": "Trip/HLG.mov"}, {"file": "y.mp4", "src": ["fireworks.mp4"]}]}, fh)
+        self.b("scan", self.src)
+        self.assertIn("Left out 2 files now", self.b("used", cat))
+        self.b("scan", self.src)
+        f = self.files()
+        self.assertEqual({n for n, x in f.items() if x["why"] == "already in a library"},
+                         {os.path.join("trip", n) for n in ("hlg.mov", "fireworks.mp4")})
+        self.assertIn("No video or photo names", self.b("used", self.src + "/trip", ok=False))
+        self.b("restore", f[os.path.join("trip", "hlg.mov")]["id"])
+        self.b("scan", self.src)
+        self.assertEqual(self.files()[os.path.join("trip", "hlg.mov")]["why"], "restored")
+        # Recorded on the 14th by the clock here, the 15th in the name: leaving out either day leaves out the file.
+        import broll
+        row = dict(date="2024-03-14", date_from="recorded", rel="2024-03-15_app.mp4")
+        for day, why in (("2024-03-14", "excluded"), ("2024-03-15", "excluded"), ("2024-03-16", None)):
+            self.assertEqual(broll.date_block(row, {"after": None, "before": None, "skip": [[day, day]]}), why)
+
     def test_own_library_is_not_scanned(self):
         inside = os.path.join(self.src, "x")
         subprocess.run([sys.executable, "-B", SCRIPT, "--home", inside, "status"], check=True, capture_output=True)
@@ -402,9 +422,14 @@ class Labels(Base):
                            "I ate lunch by myself for a year": "lonely", "I was completely burned out": "tired",
                            "I felt trapped in my 9 to 5": "stuck", "Nobody saw the hard work": "determined",
                            "My parents always had my back": "loved", "Now I can work from anywhere": "free",
+                           "I failed and got back up": "determined", "I was happy until I lost it all": "sad",
                            "I couldn't believe what happened next": "surprised", "Then everything went wrong": "frustrated"}.items():
             self.assertEqual(top(line, "--top", 1), [want], line)
         self.assertNotIn("happy", top("I was not happy"))
+        self.assertNotIn("reads as", self.b("find", "the numbers keep going up"))
+        import broll
+        self.assertEqual(broll.shared_run("I failed and got back up", "I fell and got back up"), 4)
+        self.assertEqual(broll.shared_run("the numbers keep going up", "you have to keep going"), 0)
         self.assertEqual(top("--feeling", "sad"), ["sad"])
         self.assertEqual(top("--beat", "struggle"), ["sad", "stuck"])
         self.assertEqual(top("--after", "2023-01-01"), ["calm"])
@@ -488,7 +513,9 @@ class Pages(Base):
                 self.call(url + "choose", {"id": i, "keep": False})
             self.assertEqual(json.loads(self.call(url + "state")[1])["round"], ids, "a reload is still the same round")
             self.call(url + "finish", answer)
-            self.assertIn(want, p.communicate(timeout=10)[0])
+            out = p.communicate(timeout=10)[0]
+            self.assertIn(want, out)
+            self.assertIn("Not kept this round:\n  m", out)
             self.save(*[self.moment(c, i + .5, i + 1.5) for i in range(3)])
         self.assertIn("rejected: Too far away; Not me", self.b("status"))
 
