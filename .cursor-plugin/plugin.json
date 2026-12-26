@@ -1,7 +1,7 @@
 {
   "name": "postonce",
-  "version": "0.1.0",
-  "description": "Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest: your agent writes a native post for each platform, sends it everywhere in one request, sets up autopost workflows between accounts and schedules content calendars, through each platform's official API.",
+  "version": "0.2.0",
+  "description": "Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest: your agent writes a native post for each platform, sends it everywhere in one request, sets up autopost workflows between accounts and schedules content calendars, through each platform's official API. Also finds and labels B-roll in your own footage, on your computer.",
   "author": {
     "name": "PostOnce"
   },
