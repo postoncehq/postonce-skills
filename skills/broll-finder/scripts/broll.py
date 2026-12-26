@@ -690,10 +690,12 @@ def hdr_table(pr, kind):
     return name
 
 
-def colour(pr, r):
+def colour(pr, r, size=""):
+    """HDR to ordinary colour. Give a size to shrink first: converting every pixel of a 4K frame is slow."""
     if not r["hdr"]:
-        return ""
-    return f"scale=in_color_matrix=bt2020,format=gbrp10le,lut3d=file={hdr_table(pr, r['hdr'])}:interp=tetrahedral,"
+        return f"scale={size}," if size else ""
+    return (f"scale={size + ':' if size else ''}in_color_matrix=bt2020,format=gbrp10le,"
+            f"lut3d=file={hdr_table(pr, r['hdr'])}:interp=tetrahedral,")
 
 
 def shape(r):
@@ -710,8 +712,8 @@ def grab(pr, r, t, cell, src=None, orient=1, large=None):
     # Photos are turned here from their own EXIF, because ffmpeg versions differ in whether they do it.
     flags = ["-noautorotate"] if r["kind"] == "photo" else []
     edge = "0 -1 0 -1 4 -1 0 -1 0"
-    graph = (f"[0:v:0]{colour(pr, r)}{turn + ',' if turn else ''}scale=iw*sar:ih,setsar=1,"
-             f"scale=480:480:force_original_aspect_ratio=decrease,format=gbrp,split={4 if large else 3}[a][b][c]"
+    graph = (f"[0:v:0]{turn + ',' if turn else ''}scale=iw*sar:ih,setsar=1,"
+             f"{colour(pr, r, '480:480:force_original_aspect_ratio=decrease')}format=gbrp,split={4 if large else 3}[a][b][c]"
              f"{'[d];[d]format=bgr24[large];' if large else ';'}"
              f"[a]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=rgb24[pic];"
              f"[b]convolution='{edge}:{edge}:{edge}',scale=8:8:flags=area[edges];"
@@ -1061,26 +1063,43 @@ def next_sheets(pr, most=5):
 
 
 def cmd_strip(pr, a):
-    """A closer look at one stretch, to find the second where the movement starts."""
+    """A closer look at some stretches, to find the second where the movement starts."""
     pr.need_consent()
-    r = pr.file(file_id(a.id))
+    jobs = []
+    for x in a.id:
+        name, _, part = x.partition(":")
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)", part)
+        if not m and (part or a.start is None or a.to is None):
+            raise Stop("Say which seconds, such as `strip v12:4-9 v15:0-3`, or `strip v12 --from 4 --to 9`.")
+        jobs.append(strip_plan(pr, name, *(map(float, m.groups()) if m else (a.start, a.to)), a.fps))
+    # All frames of all stretches share the same workers, so asking for many at once is quickest.
+    todo = [(r, t, cell) for r, cell, times, _ in jobs for t in times]
+    for kind in {r["hdr"] for r, _, _, _ in jobs if r["hdr"]}:
+        hdr_table(pr, kind)
+    got = each(lambda x: grab(pr, x[0], x[1], x[2]), todo, workers())
+    for r, cell, times, out in jobs:
+        frames = [g for g in [next(got) for _ in times] if g]
+        if not frames:
+            say(f"{label(r)}: no frames could be read there.")
+            continue
+        save_sheet(out, [(g["pic"], label(r) + " " + f"{g['t']:.2f}", 0) for g in frames], cell)
+        say(out)
+
+
+def strip_plan(pr, name, start, stop, fps):
+    r = pr.file(file_id(name))
     if r["status"] != "sheet":
         raise Stop(f"{label(r)} was left out ({r['reason']})." if r["status"] == "skipped" else
                    f"{label(r)} has not been cleared to be shown yet. Use `sheets` and `screen` first.")
     if r["kind"] == "photo":
         raise Stop("Photos have no timeline.")
-    start, stop = max(0, a.start), min(a.to, r["duration"])
+    start, stop = max(0, start), min(stop, r["duration"])
     if stop <= start:
         raise Stop(f"That range is empty. {label(r)} is {r['duration']:.1f} s long.")
-    n = min(24, max(2, round((stop - start) * a.fps)))
+    n = min(24, max(2, round((stop - start) * fps)))
     cell = {"tall": (220, 390), "wide": (440, 248), "square": (330, 330)}[shape(r)]
     times = [round(min(start + i * (stop - start) / n, r["duration"] - .15), 2) for i in range(n)]
-    got = [g for g in each(lambda t: grab(pr, r, t, cell), times, workers()) if g]
-    if not got:
-        raise Stop("No frames could be read there.")
-    out = pr.path("strips", f"{label(r)}-{start:g}-{stop:g}.jpg")
-    save_sheet(out, [(g["pic"], label(r) + " " + f"{g['t']:.2f}", 0) for g in got], cell)
-    say(out)
+    return r, cell, times, pr.path("strips", f"{label(r)}-{start:g}-{stop:g}.jpg")
 
 
 # ---------- moments ----------
@@ -1134,6 +1153,9 @@ def cmd_moments(pr, a):
     say(f"Saved {len(rows) + sum(map(len, ready.values()))} moments and marked {len(names)} sheets as done.")
     if not next_sheets(pr):
         say("No sheets left in this batch.")
+    c, found = pr.choices(), moment_rows(pr)
+    if len(found) >= 5 and not any(c.get(f"m{r['mid']}", {}).get("keep") for r in found):
+        say("The person has not kept anything yet. Let them `pick` from these before you look for more.")
 
 
 def feelings():
@@ -1209,7 +1231,7 @@ def moment_rows(pr):
                             where f.status<>'skipped' order by f.kind='photo', m.id""").fetchall()
 
 
-def video_filter(pr, r, m, longest, vertical=False):
+def video_filter(pr, r, m, longest, vertical=False, quick=False):
     turn = {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(m.get("rotate"), "")
     w, h = (r["h"], r["w"]) if m.get("rotate") in (90, 270) else (r["w"], r["h"])
     crop = ""
@@ -1220,17 +1242,18 @@ def video_filter(pr, r, m, longest, vertical=False):
         k = min(1, longest / max(w, h))
         size = f"scale={max(2, round(w * k / 2) * 2)}:{max(2, round(h * k / 2) * 2)}"
     # The last step relabels the picture as ordinary colour, so players do not treat it as HDR.
-    return (f"{colour(pr, r)}{turn}{size}:out_color_matrix=bt709:out_range=tv,{crop}setsar=1,format=yuv420p,"
+    first = f"{longest}:{longest}:force_original_aspect_ratio=decrease" if quick and r["hdr"] else ""
+    return (f"{colour(pr, r, first)}{turn}{size}:out_color_matrix=bt709:out_range=tv,{crop}setsar=1,format=yuv420p,"
             "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709")
 
 
-def encode(pr, r, m, t0, t1, out, longest, crf, preset, sound=False, vertical=False):
+def encode(pr, r, m, t0, t1, out, longest, crf, preset, sound=False, vertical=False, quick=False):
     fps = min(60, r["fps"] or 30)
     fps = min((24, 25, 30, 50, 60), key=lambda f: abs(f - fps))
     part = out + ".part.mp4"
     _, err = decode(r, ["-ss", f"{t0:.3f}", "-i", r["path"], "-t", f"{t1 - t0:.3f}"],
                     ["-map", "0:v:0", *(["-map", "0:a:0?", "-c:a", "aac", "-b:a", "160k"] if sound else ["-an"]),
-                     "-vf", f"{video_filter(pr, r, m, longest, vertical)},fps={fps}",
+                     "-vf", f"{video_filter(pr, r, m, longest, vertical, quick)},fps={fps}",
                      "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
                      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                      "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", part], pr.home, 600)
@@ -1273,13 +1296,15 @@ def make_previews(pr):
         if not os.path.exists(r["path"]):
             return "the original is not reachable"
         return (photo_out(pr, r, m, out, 1280) if r["kind"] == "photo"
-                else encode(pr, r, m, r["start"], r["stop"], out, 960, 26, "veryfast"))
+                else encode(pr, r, m, r["start"], r["stop"], out, 960, 26, "veryfast", quick=True))
 
     if need:
-        say(f"Making {len(need)} small previews...")
-    for (r, _, _), err in zip(need, each(work, need, workers())):
+        say(f"Making {len(need)} small previews. The page opens when they are ready.")
+    for n, ((r, _, _), err) in enumerate(zip(need, each(work, need, workers())), 1):
         if err:
             say(f"  m{r['mid']} ({label(r)}): {err}")
+        if n % 5 == 0 or n == len(need):
+            say(f"  {n} of {len(need)}")
     return [x for x in todo if os.path.exists(x[2])]
 
 
@@ -1405,13 +1430,16 @@ def cmd_pick(pr, a):
     if not clips:
         raise Stop("There are no moments to show yet.")
     media = {f"m{r['mid']}": out for r, _, out in clips}
+    before = pr.choices()
+    this_round = [k for k in media if k not in before]
+    told = []
     info = [{"id": f"m{r['mid']}", "photo": r["kind"] == "photo", "what": m["what"],
              "bucket": ("Proof · " if m.get("proof") else "") + m["bucket"], "library": m.get("library", ""), "feelings": m["feelings"],
              "emotion": m["emotion"], "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
              "file": label(r)} for r, m, _ in clips]
 
     def state(_):
-        return json.dumps({"clips": info, "choices": pr.choices()}).encode(), "application/json"
+        return json.dumps({"clips": info, "choices": pr.choices(), "round": this_round}).encode(), "application/json"
 
     def clip(cid):
         p = media.get(cid)
@@ -1428,7 +1456,13 @@ def cmd_pick(pr, a):
         write_json(pr.path("choices.json"), c)
         return {"at": now}
 
-    def finish(_):
+    def finish(d):
+        why = [str(x)[:60] for x in d.get("why", [])][:10]
+        note = str(d.get("note", "")).strip()[:500]
+        if why or note:
+            told.append({"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "clips": this_round,
+                         "why": why, "note": note})
+            write_json(pr.path("feedback.json"), read_json(pr.path("feedback.json"), []) + told)
         server.finished = True
         return {"done": True}
 
@@ -1439,6 +1473,15 @@ def cmd_pick(pr, a):
     say(f"Kept {sum(c[k]['keep'] for k in media if k in c)}, said no to "
         f"{sum(not c[k]['keep'] for k in media if k in c)}, {sum(k not in c for k in media)} still to decide. "
         f"Saved in {pr.path('choices.json')}")
+    c = [c[k]["keep"] for k in this_round if k in c]
+    if told:
+        say(f"Why, in their words: {feedback_text(told[-1])}")
+    elif len(c) >= 3 and not any(c):
+        say("They kept nothing from this round and gave no reason. Ask what was wrong before you look for more.")
+
+
+def feedback_text(f):
+    return "; ".join([*f["why"], *([f["note"]] if f["note"] else [])])
 
 
 def bitmap(w, h, rgb):
@@ -1831,6 +1874,8 @@ def cmd_status(pr, a):
     c, ms = pr.choices(), moment_rows(pr)
     say(f"Moments: {len(ms)} found, {sum(1 for r in ms if c.get('m%d' % r['mid'], {}).get('keep'))} kept, "
         f"{sum('m%d' % r['mid'] not in c for r in ms)} waiting for a choice")
+    for f in read_json(pr.path("feedback.json"), [])[-3:]:
+        say(f"Why a round was rejected: {feedback_text(f)}")
     say(f"Agreed to show stills to the AI: {'yes' if pr.get('consent') else 'NOT YET'}")
     if pr.count("status in ('new','ready')"):
         show_estimate(pr)
@@ -1924,10 +1969,10 @@ def main():
     s.add_argument("--unsure", nargs="+", metavar="ID", help="hold back until the person has looked")
     s = add("private", cmd_private, "leave out private files, their copies and the same evening")
     s.add_argument("id", nargs="+")
-    s = add("strip", cmd_strip, "a closer look at part of one video")
-    s.add_argument("id")
-    s.add_argument("--from", dest="start", type=float, required=True)
-    s.add_argument("--to", type=float, required=True)
+    s = add("strip", cmd_strip, "a closer look at parts of videos: strip v12:4-9 v15:0-3")
+    s.add_argument("id", nargs="+")
+    s.add_argument("--from", dest="start", type=float)
+    s.add_argument("--to", type=float)
     s.add_argument("--fps", type=float, default=3)
     s = add("moments", cmd_moments, "save the moments found on the sheets (JSON file, or - for stdin)")
     s.add_argument("file")

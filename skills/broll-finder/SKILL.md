@@ -37,8 +37,9 @@ Tell the user this, in their language, before anything else:
 >
 > Is there anything I should leave out? You can name folders, apps (like WhatsApp or Snapchat) or dates. I skip files whose names suggest ID, bank cards, screenshots or private folders, and I look at blurred stills before clear ones. But no filter is perfect, so I may still see something private. You can check the files yourself on a private page before I look.
 
-Ask two more things if you don't know them:
+Ask these too if you don't know them:
 
+- **Who they are in the footage.** Are they usually on camera or behind it, how can you recognise them (clothes, hair, a number on a shirt), and are clips without them any use? At an event with many people this decides which clips are worth offering, so ask again for each event. Go by what they tell you; never guess from a face.
 - **What they make videos about**, and whether the clips are for more than one account or brand. Each gets its own library.
 - **Whether chat and app folders are fine to search**, such as WhatsApp, Snapchat, Instagram and Downloads. Good moments often sit there, so ask instead of quietly skipping them.
 
@@ -92,9 +93,11 @@ Read [references/choosing.md](references/choosing.md) once before the first shee
 **Every clip opens on movement.** Get a closer look, then go frame by frame where the action begins, and set `from` to that second:
 
 ```
-broll strip v12 --from 4 --to 9
-broll strip v12 --from 5 --to 6 --fps 15
+broll strip v12:4-9 v15:0-3 v20:11-14
+broll strip v12:5-6 v15:1-2 --fps 15
 ```
+
+Ask for all the stretches you need in one command. It is quicker than several commands at once, and easier on the computer.
 
 About six stills are usually enough to see where the movement starts, whether the picture lies on its side, and whether you have already offered the same scene.
 
@@ -120,6 +123,8 @@ With `--label`, leave out `from` and `to` to use the whole clip, or give them to
 
 Optional fields: `energy`, `beat`, `shot`, `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. Add `"rotate": 90` if a picture lies on its side. If your shell has no `<<`, save the JSON to a file and pass its path.
 
+**Keep the first round small.** Offer 5 or 6 clips that differ as much as possible: other scenes, close and wide, with and without the user. Then go to step 5 straight away. What they keep and reject tells you what to look for in the rest. Do the same when you start on a new event. With `--label` there is no first round, so show the user your first few labels instead.
+
 Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pick after each batch.
 
 ## 5. The user picks
@@ -128,7 +133,9 @@ Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pi
 broll pick --open
 ```
 
-A page on their computer plays one clip at a time. **Right arrow keeps, left arrow rejects, up arrow undoes.** It works offline with no account. Each choice is saved to `choices.json` straight away, so they can stop and come back. Don't make choices for them.
+A page on their computer plays one clip at a time. **Right arrow keeps, left arrow rejects, up arrow undoes.** It works offline with no account. Each choice is saved to `choices.json` straight away, so they can stop and come back. Don't make choices for them. Many small previews can take a minute, so tell the user the page is coming.
+
+**If they keep nothing from a round, stop and find out why before you offer more.** The page asks them, and they can skip it. `broll pick` prints their answer, and `broll status` repeats it later. If they skipped it, ask once in chat. Don't guess the reason, and don't offer more of the same.
 
 ## 6. Cut the library
 

@@ -41,6 +41,10 @@ Fill each round with videos. Offer a photo only as proof (a letter, an award, a 
 - `to` is where the action ends. Most clips are 2 to 6 seconds; the tool accepts 0.8 to 30.
 - One video can give several moments. Give each its own entry.
 
+## Contests and results
+
+Stills rarely show who won. Look at the seconds after the end, where the reaction is: a raised arm, a hug, a head going down. Write only what you can see, such as "a match ends and one player raises an arm". If it matters who won or who is who, ask the user.
+
 ## Write labels people can search
 
 | Field | How to fill it |
@@ -55,7 +59,7 @@ Fill each round with videos. Offer a photo only as proof (a letter, an award, a 
 | `shot` | `close`, `medium`, `wide`, `pov` or `screen`. Helps an editor vary the shots. |
 | `good_for` | 2 to 4 kinds of script lines it suits, in the words a person would say: "nobody saw the work", not "perseverance". |
 | `not_for` | Optional. Lines it seems to suit but doesn't, such as smiling in a clip about fear. |
-| `people` | Optional. "none", "one person", "a group". Names only if the user gives them. |
+| `people` | Optional. "none", "one person", "a group", or "me" when the user is in it, going by how they described themselves. Names only if the user gives them. |
 
 **Suggest the buckets from this person's own footage and topics.** After the first few sheets, propose 6 to 12 that fit their life, such as "Orders and stock" for a shop owner or "Matches" for an athlete, and agree on them before labelling the rest. Then keep to that list.
 

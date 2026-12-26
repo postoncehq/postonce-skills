@@ -13,6 +13,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "..", "skills", "broll-finder", "scripts", "broll.py")
@@ -419,6 +420,27 @@ class Pages(Base):
         out, _ = p.communicate(timeout=10)
         self.assertIn("Kept 1, said no to 0, 2 still to decide", out)
 
+    def test_a_rejected_round(self):
+        f = self.ready()
+        c = f["copy.mp4"]
+        out = self.b("strip", c["id"] + ":0-2", f[os.path.join("trip", "hlg.mov")]["id"] + ":1-3.5")
+        self.assertEqual(sum(os.path.exists(x) for x in out.splitlines()), 2, out)
+        self.assertIn("Say which seconds", self.b("strip", c["id"], ok=False))
+        self.assertIn("Say which seconds", self.b("strip", c["id"] + ":4", ok=False))
+        self.assertIn("range is empty", self.b("strip", c["id"] + ":90-95", ok=False))
+        self.assertNotIn("not kept anything", self.save(*[self.moment(c, i, i + 1) for i in range(4)]))
+        self.assertIn("not kept anything", self.save(self.moment(c, 4, 5)))
+        for answer, want in (({}, "gave no reason"), ({"why": ["Too far away"], "note": " Not me "}, "Too far away; Not me")):
+            p, url = self.start("pick")
+            ids = json.loads(self.call(url + "state")[1])["round"]
+            for i in ids:
+                self.call(url + "choose", {"id": i, "keep": False})
+            self.assertEqual(json.loads(self.call(url + "state")[1])["round"], ids, "a reload is still the same round")
+            self.call(url + "finish", answer)
+            self.assertIn(want, p.communicate(timeout=10)[0])
+            self.save(*[self.moment(c, i + .5, i + 1.5) for i in range(3)])
+        self.assertIn("rejected: Too far away; Not me", self.b("status"))
+
     def test_private_check(self):
         self.b("scan", self.src, "--photos")
         self.b("stills")
@@ -506,8 +528,16 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as t:
         make_clips.main(os.path.join(t, "clips"))
         env = {**os.environ, "BROLL_TEST_CLIPS": os.path.join(t, "clips")}
-        groups = [subprocess.Popen([sys.executable, "-B", __file__, g], env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True) for g in ("Sorting", "Cutting", "Pages", "Labels", "Private", "Interrupted")]
-        for g in groups:
-            print(g.communicate()[0])
-        sys.exit(any(g.returncode for g in groups))
+        names = [t.id().split(".", 1)[1] for c in unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+                 for t in c]
+
+        def one(name):
+            p = subprocess.run([sys.executable, "-B", __file__, name], env=env, capture_output=True, text=True)
+            print(("ok    " if p.returncode == 0 else "FAILED ") + name + ("" if p.returncode == 0 else "\n" + p.stdout + p.stderr),
+                  flush=True)
+            return p.returncode
+
+        with ThreadPoolExecutor(max(2, min(6, (os.cpu_count() or 2) // 2))) as pool:  # each test starts ffmpeg itself
+            failed = sum(map(bool, pool.map(one, names)))
+        print(f"{len(names)} tests, {failed} failed")
+        sys.exit(bool(failed))

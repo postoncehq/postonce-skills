@@ -24,6 +24,12 @@ button:disabled{opacity:.4;cursor:default}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 #error{background:#5b1f1b;padding:10px 20px;text-align:center}
 #end{grid-column:1/-1;align-self:center;text-align:center}
+#why{border:0;padding:0;margin:0 auto 20px;max-width:560px}
+#why legend{padding:0;margin:0 auto 12px}
+#why div{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:12px}
+#why button{min-height:44px;padding:0 16px;font-size:16px;font-weight:500}
+#why button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+#note{width:100%;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
 [hidden]{display:none!important}
 @media(max-width:720px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;gap:12px}h2{font-size:20px;margin-bottom:6px}footer button{flex:1;padding:0 8px}}
 </style>
@@ -33,7 +39,10 @@ button:disabled{opacity:.4;cursor:default}
 <main>
   <div id="stage"></div>
   <div id="about"><h2 id="what"></h2><p id="good"></p><p id="more" class="dim"></p></div>
-  <div id="end" hidden><h2 id="total"></h2><p id="hint" class="dim">Click Finish, then go back to your AI agent.</p><p><button class="main" id="finish">Finish</button></p></div>
+  <div id="end" hidden><h2 id="total"></h2>
+    <fieldset id="why" hidden><legend>What was wrong with these? You can skip this.</legend><div id="reasons"></div>
+      <input id="note" maxlength="500" aria-label="Something else" placeholder="Something else"></fieldset>
+    <p id="hint" class="dim">Click Finish, then go back to your AI agent.</p><p><button class="main" id="finish">Finish</button></p></div>
 </main>
 <footer>
   <div id="error" role="alert" hidden></div>
@@ -42,7 +51,14 @@ button:disabled{opacity:.4;cursor:default}
 <script>
 const $ = id => document.getElementById(id);
 const base = location.pathname;
-let clips = [], choices = {}, current = null, busy = false;
+let clips = [], choices = {}, round = [], current = null, busy = false;
+const why = new Set();
+for (const text of ["I'm not in them", 'Too far away', 'Nothing happens', 'Too much alike', 'Not my topic', 'Starts or ends at the wrong moment', 'Looks bad']) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = text; b.setAttribute('aria-pressed', 'false');
+  b.onclick = () => { why.has(text) ? why.delete(text) : why.add(text); b.setAttribute('aria-pressed', why.has(text)); };
+  $('reasons').append(b);
+}
 
 const send = (path, body) => fetch(base + path, {method: 'POST', body: JSON.stringify(body)})
   .then(r => { if (!r.ok) throw Error(r.status); return r.json(); });
@@ -67,6 +83,8 @@ function show() {
   if (!current) {
     $('count').textContent = `${done} of ${clips.length} done`;
     $('total').textContent = `You kept ${clips.filter(c => choices[c.id].keep).length} of ${clips.length}`;
+    // Only ask when a whole round was turned down.
+    $('why').hidden = round.length < 3 || round.some(id => !choices[id] || choices[id].keep);
     return;
   }
   $('count').textContent = `${done + 1} of ${clips.length}`;
@@ -100,7 +118,8 @@ $('no').onclick = () => choose(current, false);
 $('undo').onclick = () => choose(lastChosen(), null);
 $('finish').onclick = async () => {
   try {
-    await send('finish', {});
+    await send('finish', $('why').hidden ? {} : {why: [...why], note: $('note').value});
+    $('why').hidden = true;
     $('total').textContent = 'Saved. You can close this tab.';
     $('finish').hidden = $('hint').hidden = true;
     $('undo').disabled = true;
@@ -108,13 +127,14 @@ $('finish').onclick = async () => {
   } catch (e) { $('total').textContent = 'Your choices are saved, but the picker had already stopped.'; }
 };
 addEventListener('keydown', e => {
+  if (e.target === $('note')) return;
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const act = {ArrowRight: () => choose(current, true), ArrowLeft: () => choose(current, false),
     ArrowUp: () => choose(lastChosen(), null)}[e.key];
   if (act) { e.preventDefault(); act(); }
 });
 
-fetch(base + 'state').then(r => r.json()).then(d => { clips = d.clips; choices = d.choices; show(); })
+fetch(base + 'state').then(r => r.json()).then(d => { clips = d.clips; choices = d.choices; round = d.round; show(); })
   .catch(() => { $('count').textContent = 'The clips did not load. Reload this page.'; });
 </script>
 </body>
