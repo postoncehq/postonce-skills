@@ -96,7 +96,7 @@ function show() {
   $('stage').append(media(current));
   $('what').textContent = current.what;
   $('good').textContent = 'Good for: ' + current.good_for.join(', ');
-  $('more').textContent = [current.library, current.bucket, current.emotion, ...current.feelings, current.date, current.text && 'Has words on it', current.file].filter(Boolean).join(' · ');
+  $('more').textContent = [current.library, current.bucket, current.emotion, ...current.feelings, current.date, current.text && 'Has words on it', current.like && 'Maybe a repeat, ' + current.like, current.file].filter(Boolean).join(' · ');
 }
 
 // The next clip only appears once this choice is saved to the file.

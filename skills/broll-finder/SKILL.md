@@ -43,6 +43,8 @@ Ask these too if you don't know them:
 - **What they make videos about**, and whether the clips are for more than one account or brand. Each gets its own library.
 - **Whether chat and app folders are fine to search**, such as WhatsApp, Snapchat, Instagram and Downloads. Good moments often sit there, so ask instead of quietly skipping them.
 
+- **Whether they posted old videos anywhere**, such as Instagram, Facebook, TikTok or YouTube. The best moments are often there and gone from every drive, above all when the user remembers a clip nobody can find. Every app can export the user's own posts from its settings ("Download your information"), and that folder can be scanned like any other. Posted copies are small, so they suit quick cuts. Use only the user's own posts.
+
 Record the answer only after a clear yes: `broll consent --agreed`.
 
 ## 2. List the files
@@ -58,7 +60,7 @@ broll scan "/path/to/folder" --exclude Family --exclude whatsapp --exclude-dates
 - **Compare the counts** the scan prints with what the phone or app says it holds. Copied phone folders and photo lists are often incomplete, and files still in the cloud are left out. Tell the user if a lot is missing.
 - Rules are remembered. Add more at any time with `broll exclude`.
 
-**If the user already has a B-roll library**, even one made another way, run `broll used "/path/to/its/catalog.json"` first (JSON or CSV, or the folder it is in). It only reads the file, and leaves out the originals named there, so nobody is offered the same clip twice. A long video used once is left out whole; `broll restore` brings it back.
+**If the user already has a B-roll library**, even one made another way, run `broll used "/path/to/its/catalog.json"` first (JSON or CSV, or the folder it is in). It only reads the files. It leaves out the originals named there, and `pick` compares new moments with the finished clips in that folder, so nobody is offered the same clip twice. A long video used once is left out whole; `broll restore` brings it back.
 
 The scan prints an estimate. **Tell the user the time and AI usage, and wait for a yes if it is more than about 10 sheets.** For a big archive, suggest one batch first; it gives real timings.
 
@@ -76,7 +78,7 @@ Then offer the private check: `broll check --open` shows the user up to 4 stills
 
 `check` and `pick` keep running until the user clicks Finish, so start them in the background. If your sandbox blocks a local web page, give the user the command to run in their own terminal.
 
-On a Mac, bedrooms, bathrooms, pools, swimwear, bank cards and people in the dark are recognised on the computer and **held back**. They may be harmless, such as a holiday or a party, so tell the user how many there are: on the check page they start hidden, and one click shows them to you. This misses things too, and doesn't exist on Windows or Linux.
+On a Mac, bedrooms, bathrooms, pools, swimwear, bank cards and people in the dark are recognised on the computer and **held back**. They may be harmless, such as a holiday, a party or a blue gym mat taken for a pool, so tell the user how many there are. `broll check --held --open` shows the user only those, with the weakest guesses first: they start hidden, and one click shows one to you. If the user asked for one exact file and it was held, say so and use `broll restore` once they agree. This misses things too, and doesn't exist on Windows or Linux.
 
 ### Optional: only clips with the user in them
 
@@ -158,6 +160,8 @@ Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pi
 ```
 broll pick --open
 ```
+
+**Repeats are left off the page.** The same moment often exists twice: a chat app's copy, a longer export, one with a caption. `pick` compares each new video moment with the library, with earlier choices and with the rest of the round, and prints what it left off. `broll pick --repeats` shows those too. It also names moments that *may* be repeats; they stay on the page with a note, so look at both and tell the user. A photo is not compared, and a second cut from the same file is always shown.
 
 A page on their computer plays one clip at a time. **Right arrow keeps, left arrow rejects, up arrow undoes.** It works offline with no account. Each choice is saved to `choices.json` straight away, so they can stop and come back. If they choose everything and forget to click Finish, the page closes by itself after 3 minutes. Don't make choices for them. Many small previews can take a minute, so tell the user the page is coming.
 

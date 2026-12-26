@@ -7,6 +7,7 @@ one folder, ~/broll-finder unless you pass --home.
 Run `broll.py --help` for the commands and `broll.py COMMAND --help` for options.
 """
 import argparse
+import contextlib
 import csv
 import datetime as dt
 import fnmatch
@@ -54,6 +55,8 @@ APPS = {
 # Scenes a Mac can recognise by itself. They are held back, not dropped: a pool can be a holiday.
 HOLD = {"bed", "bedroom", "bedding", "pillow", "crib", "bath", "bathroom", "bathroom_room", "bathrobe", "shower",
         "toilet_seat", "swimsuit", "swimming", "pool", "sunbathing", "credit_card", "passport"}
+WATER = {"swimsuit", "swimming", "pool", "sunbathing"}  # often wrong: a blue gym mat can pass for a pool
+WEAK = "a weak guess"
 PEOPLE = {"people", "adult", "child", "baby"}
 PRIVATE_REASONS = ("private", "hidden by the person")
 # Sheets are about 1320 x 1500 pixels. Models count image tokens differently, so give a range.
@@ -190,6 +193,7 @@ class Project:
             create table if not exists moments(
               id integer primary key, file int, start real, stop real, data text, unique(file, start, stop));
             create table if not exists settings(key text primary key, value text);
+            create table if not exists prints(key text primary key, bits text);
         """)
         for table, col, kind in (("files", "checked", "int default 0"), ("files", "mode", "text default 'find'"),
                                  ("files", "taken", "text"), ("files", "turn", "int default 0"), ("files", "me", "real"),
@@ -377,7 +381,7 @@ def cmd_used(pr, a):
     p = os.path.abspath(os.path.expanduser(a.catalog))
     files = [os.path.join(p, n) for n in sorted(os.listdir(p)) if n.lower().endswith((".json", ".csv"))] \
         if os.path.isdir(p) else [p]
-    names = set()
+    names, clips = set(), set(pr.get("used_clips", []))
 
     def gather(x):
         if isinstance(x, dict):
@@ -387,6 +391,9 @@ def cmd_used(pr, a):
                 gather(y)
         elif isinstance(x, str) and os.path.splitext(x)[1].lower() in VIDEO | PHOTO:
             names.add(plain(x))
+            clip = os.path.normpath(os.path.join(os.path.dirname(f), x))
+            if clip.startswith(os.path.dirname(f) + os.sep) and os.path.exists(clip):
+                clips.add(clip)  # a finished clip of that library, to spot repeats with
 
     for f in files:
         try:
@@ -398,11 +405,14 @@ def cmd_used(pr, a):
         raise Stop("No video or photo names were found there. Give a catalog file, or the folder it is in.")
     used = set(pr.get("used", [])) | names
     pr.set("used", sorted(used))
+    pr.set("used_clips", sorted(clips))
     busy = {r["id"] for r in moment_rows(pr)}
     gone = [r["id"] for r in pr.db.execute("select * from files where status<>'skipped' and mode='find'")
             if r["id"] not in busy and r["reason"] != "restored" and in_use(r["path"], used)]
     leave_out(pr, gone, "already in a library")
     say(f"Found {len(names)} file names there. Left out {len(gone)} files now; later scans skip them too.")
+    if clips:
+        say(f"`pick` will also compare new moments with the {len(clips)} finished clips and photos in that library.")
 
 
 def date_block(row, rules):
@@ -856,7 +866,9 @@ def scene_reason(labels, light):
     """Why one still should be held back for the person, or None. labels: {name: confidence}"""
     hit = sorted(HOLD & set(labels))
     if hit:
-        return "maybe private: " + hit[0].replace("_", " ")
+        # Real swimwear can score just as low, so a weak guess is still held back. The person sees those first.
+        weak = set(hit) <= WATER and max(labels[x] for x in hit) < .5
+        return "maybe private: " + hit[0].replace("_", " ") + (f", {WEAK}" if weak else "")
     return "maybe private: people in the dark" if PEOPLE & set(labels) and light < 60 else None
 
 
@@ -872,7 +884,7 @@ def scene_check(frames):
     if err or len(lines) != len(frames) or any(not x.startswith("ok") for x in lines):
         return "not checked for private scenes"  # when in doubt, the person looks first
     for line, g in zip(lines, frames):
-        why = scene_reason(dict(x.rsplit(":", 1) for x in line.split()[1:]), g["light"])
+        why = scene_reason({k: float(v) for k, v in (x.rsplit(":", 1) for x in line.split()[1:])}, g["light"])
         if why:
             return why
     return None
@@ -1314,7 +1326,7 @@ def cmd_sheets(pr, a):
     say(f"Made {blur} blurred sheets and {clear} clear ones.")
     held = pr.count("status='held'")
     if held:
-        say(f"{held} files are held back as maybe private. `check` lets the person show them to you.")
+        say(f"{held} files are held back as maybe private. `check --held` lets the person show them to you.")
     next_sheets(pr)
 
 
@@ -1619,9 +1631,117 @@ def photo_out(pr, r, m, out, longest):
     return ""
 
 
-def make_previews(pr):
+# ---------- repeats ----------
+
+# The same moment often exists twice: a chat app's copy, a longer export, a version with a caption or a black border.
+# Whole files then differ, so the moments themselves are compared, four pictures a second. On a real library of
+# 334 clips, true repeats scored 0 to 5, two harder ones 8 and 11, and different clips from the same place 8 and up.
+REPEAT, MAYBE_REPEAT = 6, 11.5
+CROPS = (1, .94, .88)
+
+
+def moment_print(known, path, start=0, length=None, turn=0):
+    """What a stretch of video looks like over time, as one row of 64-bit numbers per crop. Kept, so it is made once."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = f"{path}|{st.st_size}|{st.st_mtime_ns}|{start}|{length}|{turn}"
+    if key in known:
+        return key, [[int(x) for x in row] for row in json.loads(known[key])]
+    n = len(CROPS)
+    graph = (f"[0:v:0]fps=4,scale=180:180:flags=area,{QUARTER[turn] + ',' if turn else ''}format=gray,split={n}"
+             + "".join(f"[a{i}]" for i in range(n)) + ";"
+             + "".join(f"[a{i}]crop=iw*{c}:ih*{c},scale=9:8:flags=area[b{i}];" for i, c in enumerate(CROPS))
+             + "".join(f"[b{i}]" for i in range(n)) + f"vstack={n}[out]")
+    with HEAVY if length else contextlib.nullcontext():  # originals can be 4K; finished clips are small
+        out, err = run([tool("ffmpeg"), "-v", "error", "-threads", "2", "-ss", f"{start:.3f}",
+                        *(["-t", f"{length:.3f}"] if length else []), "-i", path, "-filter_complex", graph,
+                        "-map", "[out]", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
+    if err:
+        return None
+    rows = [[] for _ in CROPS]
+    for i in range(0, len(out) - 72 * n + 1, 72 * n):
+        for c in range(n):
+            p, bits = out[i + c * 72:i + c * 72 + 72], 0
+            for y in range(8):
+                for x in range(8):
+                    bits = bits * 2 + (p[y * 9 + x] > p[y * 9 + x + 1])
+            rows[c].append(bits)
+    return key, rows
+
+
+def difference(a, b):
+    """How unlike two moments are, 0 to 64, wherever they overlap best by at least 2 seconds."""
+    best = 64
+    for p, q in ((0, 0), (1, 0), (2, 0), (0, 1), (0, 2)):
+        x, y = a[p], b[q]
+        need = min(8, len(x), len(y))
+        for shift in range(need - len(x), len(y) - need + 1) if need >= 3 else ():
+            i = max(0, -shift)
+            n = min(len(x), len(y) - shift) - i
+            total, limit = 0, best * n
+            for k in range(i, i + n):
+                total += apart(x[k], y[k + shift])
+                if total >= limit:
+                    break
+            else:
+                # Plain black or plain sky gives almost no pattern, so a match there proves nothing.
+                if sum(bin(v).count("1") for v in x[i:i + n]) >= 6 * n:
+                    best = total / n
+    return best
+
+
+def find_repeats(pr, rows):
+    """{moment: (score, what it repeats)} for moments nobody has chosen yet."""
+    choices = pr.choices()
+    videos = [r for r in rows if r["kind"] == "video" and os.path.exists(r["path"])]
+    new = [r for r in videos if f"m{r['mid']}" not in choices]
+    clips = {}
+    for lib in libraries(pr):
+        for c in read_json(os.path.join(lib, "catalog.json"), {"clips": []})["clips"]:
+            clips[os.path.join(lib, c["file"])] = "in the library: " + c["file"]
+    for p in pr.get("used_clips", []):
+        clips.setdefault(p, "in the library they already have: " + os.path.basename(p))
+    clips = {p: x for p, x in clips.items() if os.path.splitext(p)[1].lower() in VIDEO and os.path.exists(p)}
+    if not new or len(videos) + len(clips) < 2:
+        return {}
+    known = {r["key"]: r["bits"] for r in pr.db.execute("select * from prints")}
+    if len(clips) > 40 and len(known) < len(clips):
+        say(f"Comparing with the {len(clips)} clips already in the library. The first time can take a few minutes.")
+    jobs = [(r["path"], r["start"], round(r["stop"] - r["start"], 2), json.loads(r["data"]).get("rotate", 0))
+            for r in videos] + [(p,) for p in clips]
+    got = []
+    for x in each(lambda j: moment_print(known, *j), jobs, workers()):
+        got.append(x and x[1])
+        if x and x[0] not in known:
+            pr.db.execute("insert or replace into prints values(?,?)",
+                          (x[0], json.dumps([[str(v) for v in row] for row in x[1]])))
+            pr.db.commit()
+    mine, theirs = got[:len(videos)], list(zip(clips.values(), got[len(videos):]))
+    out = {}
+    for i, r in enumerate(videos):
+        if r not in new or not mine[i]:
+            continue
+        best = min(((difference(mine[i], g), name) for name, g in theirs if g), default=(64, ""))
+        for k, o in enumerate(videos):
+            # The earlier or already chosen one stays. A second cut from the same file is made on purpose, such as
+            # after "starts at the wrong moment", so it is always shown.
+            if o["id"] == r["id"] or not mine[k] or not (f"m{o['mid']}" in choices or o["mid"] < r["mid"]):
+                continue
+            said = choices.get(f"m{o['mid']}", {}).get("keep")
+            why = {True: "kept before", False: "turned down before"}.get(said, "in this round")
+            best = min(best, (difference(mine[i], mine[k]), f"{why}: m{o['mid']} {json.loads(o['data'])['what']}"))
+        if best[0] <= MAYBE_REPEAT:
+            out[r["mid"]] = (round(best[0], 1), best[1])
+    return out
+
+
+def make_previews(pr, leave=()):
     todo = []
     for r in moment_rows(pr):
+        if r["mid"] in leave:
+            continue
         m = json.loads(r["data"])
         key = hashlib.sha256(f"{r['path']}|{r['start']}|{r['stop']}|{m.get('rotate', 0)}".encode()).hexdigest()[:10]
         out = pr.path("previews", f"m{r['mid']}-{key}" + (".jpg" if r["kind"] == "photo" else ".mp4"))
@@ -1776,9 +1896,19 @@ def page(name):
 
 
 def cmd_pick(pr, a):
-    clips = make_previews(pr)
+    like = find_repeats(pr, moment_rows(pr))
+    sure = {} if a.repeats else {i: x for i, x in like.items() if x[0] <= REPEAT}
+    pr.set("repeats", sorted(sure))
+    if sure:
+        say(f"Left {len(sure)} repeats off the page (`pick --repeats` shows them):")
+    for i, x in sure.items():
+        say(f"  m{i} is already {x[1]}")
+    for i in like:
+        if i not in sure:
+            say(f"  m{i} may be a repeat, so compare them: {like[i][1]}")
+    clips = make_previews(pr, sure)
     if not clips:
-        raise Stop("There are no moments to show yet.")
+        raise Stop("There are no new moments to show." if sure else "There are no moments to show yet.")
     media = {f"m{r['mid']}": out for r, _, out in clips}
     before = pr.choices()
     this_round = [k for k in media if k not in before]
@@ -1786,7 +1916,7 @@ def cmd_pick(pr, a):
     info = [{"id": f"m{r['mid']}", "photo": r["kind"] == "photo", "what": m["what"],
              "bucket": ("Proof · " if m.get("proof") else "") + m["bucket"], "library": m.get("library", ""), "feelings": m["feelings"],
              "emotion": m["emotion"], "energy": m.get("energy", ""), "text": bool(m.get("text")), "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
-             "file": label(r)} for r, m, _ in clips]
+             "like": like.get(r["mid"], ("", ""))[1], "file": label(r)} for r, m, _ in clips]
 
     def state(_):
         return json.dumps({"clips": info, "choices": pr.choices(), "round": this_round}).encode(), "application/json"
@@ -1852,9 +1982,10 @@ def bitmap(w, h, rgb):
 
 def cmd_check(pr, a):
     rows = {r["id"]: dict(r) for r in pr.db.execute(
-        "select * from files where status in ('held','ready','blur','clear') order by status<>'held', kind, id")}
+        f"select * from files where status in ('held'{'' if a.held else ",'ready','blur','clear'"}) "
+        "order by status<>'held', coalesce(reason,'') not like ?, kind, reason, id", ("%" + WEAK,))}
     if not rows:
-        raise Stop("Nothing to check. Run `stills` first.")
+        raise Stop("Nothing is held back." if a.held else "Nothing to check. Run `stills` first.")
 
     def state(_):
         return json.dumps([{"id": i, "name": label(r), "file": r["rel"], "held": r["reason"] if r["status"] == "held" else ""}
@@ -1890,7 +2021,8 @@ def cmd_check(pr, a):
     # Whatever the person saw and left visible may be shown clearly.
     pr.db.executemany("update files set status='ready', reason=null where id=? and status in ('held','blur','clear')",
                       [(i,) for i in rows if i not in hidden])
-    for s in pr.db.execute("select * from sheets where reviewed=0 and name like 'blur-%'").fetchall():
+    # With --held the person has not seen the files on the blurred sheets, so those still need screening.
+    for s in [] if a.held else pr.db.execute("select * from sheets where reviewed=0 and name like 'blur-%'").fetchall():
         p = pr.path("sheets", s["name"] + ".jpg")
         if os.path.exists(p):
             os.remove(p)
@@ -2044,7 +2176,8 @@ def words(text):
             if w.endswith(end) and len(w) - len(end) >= 3:
                 w = w[:-len(end)]
                 break
-        out.append(w[:-1] if len(w) > 4 and w[-1] == "e" else w)
+        w = w[:-1] if len(w) > 4 and w[-1] == "e" else w
+        out.append(w[:-1] + "i" if len(w) > 3 and w[-1] == "y" else w)  # party, parties and partying are one word
     return out
 
 
@@ -2258,9 +2391,10 @@ def cmd_status(pr, a):
     say(f"Folder: {pr.home}")
     show_status(pr)
     waiting = next_sheets(pr)
-    c, ms = pr.choices(), moment_rows(pr)
+    c, ms, gone = pr.choices(), moment_rows(pr), pr.get("repeats", [])
+    open_ = [r for r in ms if f"m{r['mid']}" not in c and r["mid"] not in gone]
     say(f"Moments: {len(ms)} found, {sum(1 for r in ms if c.get('m%d' % r['mid'], {}).get('keep'))} kept, "
-        f"{sum('m%d' % r['mid'] not in c for r in ms)} waiting for a choice")
+        f"{len(open_)} waiting for a choice")
     for f in read_json(pr.path("feedback.json"), [])[-3:]:
         say(f"Why a round was rejected: {feedback_text(f)}")
     say(f"Agreed to show stills to the AI: {'yes' if pr.get('consent') else 'NOT YET'}")
@@ -2270,7 +2404,7 @@ def cmd_status(pr, a):
     step = ("look at the blurred sheets above, then `screen`" if blur else
             "look at the sheets above, then `moments`" if waiting else "`check` (optional), then `sheets`"
             if pr.count("status in ('ready','clear')") else "`stills`" if pr.count("status='new'") else
-            "`pick`" if any("m%d" % r["mid"] not in c for r in ms) else "`cut`, then `find`" if ms else
+            "`pick`" if open_ else "`cut`, then `find`" if ms else
             "`overview` and `find`" if libraries(pr) else "`scan`")
     say("Next: " + step)
 
@@ -2353,6 +2487,7 @@ def main():
     s.add_argument("--max-per-video", type=int, default=0, help="fewer stills for long videos (default: no limit)")
     s = add("check", cmd_check, "a local page where the person hides private files before the AI sees anything")
     s.add_argument("--port", type=int, default=0)
+    s.add_argument("--held", action="store_true", help="only the files that were held back, likely mistakes first")
     s.add_argument("--open", action="store_true", help="open the browser")
     s = add("me", cmd_me, "optional: find the clips the person is in, on this computer")
     s.add_argument("--download", action="store_true", help="fetch the two OpenCV files this needs (39 MB)")
@@ -2387,6 +2522,7 @@ def main():
     s.add_argument("file")
     s = add("pick", cmd_pick, "a local page: right arrow keeps, left rejects, up undoes")
     s.add_argument("--port", type=int, default=0)
+    s.add_argument("--repeats", action="store_true", help="also show moments that repeat a clip they already have")
     s.add_argument("--idle", type=float, default=180,
                    help="close this many seconds after everything is chosen, even without Finish (default 180; 0 = never)")
     s.add_argument("--open", action="store_true", help="open the browser")

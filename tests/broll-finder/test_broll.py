@@ -375,6 +375,10 @@ class Private(Base):
         self.assertEqual(broll.scene_reason({"bedroom": .3, "people": .9}, 120), "maybe private: bedroom")
         self.assertEqual(broll.scene_reason({"people": .5}, 30), "maybe private: people in the dark")
         self.assertIsNone(broll.scene_reason({"people": .9, "kitchen": .8}, 120))
+        # A blue mat can pass for a pool, and real swimwear can score as low: both stay held, but marked.
+        self.assertEqual(broll.scene_reason({"pool": .37, "swimsuit": .11}, 120), "maybe private: pool, a weak guess")
+        self.assertEqual(broll.scene_reason({"pool": .3, "swimsuit": .7}, 120), "maybe private: pool")
+        self.assertEqual(broll.scene_reason({"pool": .3, "bed": .2}, 120), "maybe private: bed")
         self.assertIsNone(broll.scene_reason({"night_sky": .9}, 10))
         if sys.platform == "darwin":  # the real thing answers and lets a test pattern through
             still = os.path.join(self.home, "still.bmp")
@@ -480,6 +484,11 @@ class Labels(Base):
         self.b("exclude", "--id", f["short.mp4"]["id"])
         self.assertEqual(len(self.catalog()), 2)
 
+    def test_word_forms(self):
+        import broll
+        self.assertEqual(len({broll.words(w)[0] for w in ("party", "parties", "partying", "partied")}), 1)
+        self.assertEqual(len({broll.words(w)[0] for w in ("pack", "packing", "packed")}), 1)
+
     def test_finding_by_feeling(self):
         os.makedirs(os.path.join(self.home, "library"))
         shows = {"happy": "Friends dancing in a kitchen", "achievement": "Runner lifts a cup", "inspired": "Hiker reaches a ridge at sunrise",
@@ -517,7 +526,9 @@ class Labels(Base):
 class Pages(Base):
     def start(self, *name):
         p = subprocess.Popen(self.cmd(*name), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.said = ""  # what it printed before the page opened
         for line in p.stdout:
+            self.said += line
             m = re.search(r"http://\S+", line)
             if m:
                 return p, m.group(0)
@@ -633,6 +644,93 @@ class Pages(Base):
         f = self.files()
         self.assertEqual((f["copy.mp4"]["status"], f["copy.mp4"]["why"]), ("sheet", ""))
         self.assertEqual(f[os.path.join("trip", "starts at 3.mp4")]["why"], "hidden by the person")
+
+
+    def test_check_only_held(self):
+        import sqlite3
+        self.b("scan", self.src)
+        self.b("stills")
+        self.assertIn("Nothing is held back", self.b("check", "--held", ok=False))
+        f = self.files()
+        one, two = (int(f[os.path.join("trip", n)]["id"][1:]) for n in ("hlg.mov", "starts at 3.mp4"))
+        db = sqlite3.connect(os.path.join(self.home, "project.db"))
+        db.execute("update files set status='held', reason='maybe private: bed' where id=?", (min(one, two),))
+        db.execute("update files set status='held', reason='maybe private: pool, a weak guess' where id=?", (max(one, two),))
+        db.commit()
+        db.close()
+        self.b("consent", "--agreed")
+        out = self.b("sheets")
+        blur = re.findall(r"blur-\d+", out)
+        self.assertTrue(blur, out)
+        p, url = self.start("check", "--held")
+        self.assertEqual([x["id"] for x in json.loads(self.call(url + "state")[1])], [max(one, two), min(one, two)], "weak guesses first")
+        self.call(url + "finish", {"hide": [min(one, two)]})
+        self.assertIn("Hid 1 of 2", p.communicate(timeout=10)[0])
+        self.assertTrue(os.path.exists(os.path.join(self.home, "sheets", blur[0] + ".jpg")), "the others still need screening")
+        self.assertEqual(self.files()["copy.mp4"]["status"], "blur")
+
+    def test_repeats(self):
+        """The same moment in another export, longer, smaller, with a caption and a black border."""
+        many = os.path.join(self.tmp, "repeats")
+        os.makedirs(many)
+        v = lambda out, src, *a: subprocess.run(["ffmpeg", "-v", "error", "-y", *src, *a, "-c:v", "libx264", "-preset", "ultrafast",
+                                                 "-pix_fmt", "yuv420p", os.path.join(many, out)], check=True, stdin=subprocess.DEVNULL)
+        # Mandelbrot is the same in every run; ffmpeg's gradients are random, even with a seed.
+        move = lambda x, y: ["-f", "lavfi", "-i", f"mandelbrot=s=480x640:r=30:end_pts=120:start_x={x}:start_y={y},trim=duration=9"]
+        v("a.mp4", move(-.75, .1))
+        v("b.mp4", ["-ss", "1", "-t", "6.5", "-i", os.path.join(many, "a.mp4")], "-vf",
+          "drawbox=0:500:iw:40:black:fill,scale=360:-2")
+        v("d.mp4", ["-ss", "1", "-t", "7", "-i", os.path.join(many, "a.mp4")], "-vf", "scale=360:-2,pad=iw*1.2:ih*1.2:-1:-1:black")
+        v("c.mp4", move(-1.75, -.02))
+        self.b("scan", many)
+        self.b("stills")
+        self.b("consent", "--agreed")
+        self.sheets()
+        f = self.files()
+        self.assertEqual(f["b.mp4"]["status"], "sheet", "different lengths, so the whole files do not match")
+        a, b, c, d = (f[n + ".mp4"] for n in "abcd")
+        self.save(self.moment(a, 2, 6, "First"), self.moment(b, 1.5, 5, "Again"), self.moment(c, 2, 6, "Other"),
+                  self.moment(a, 5, 8.5, "Second cut"), self.moment(d, 1.5, 5, "Border"))
+        p, url = self.start("pick")
+        self.assertEqual([x["what"] for x in json.loads(self.call(url + "state")[1])["clips"]], ["First", "Other", "Second cut", "Border"])
+        self.call(url + "choose", {"id": "m1", "keep": True})
+        self.call(url + "choose", {"id": "m3", "keep": False})
+        self.call(url + "choose", {"id": "m4", "keep": False})
+        self.call(url + "choose", {"id": "m5", "keep": False})
+        self.call(url + "finish", {})
+        out = self.said
+        p.communicate(timeout=10)
+        self.assertIn("m2 is already in this round: m1 First", out)
+        self.assertIn("m5 may be a repeat, so compare them: in this round: m1 First", out)
+        self.assertIn("0 waiting for a choice", self.b("status"))
+        self.b("cut")
+        self.assertEqual(len(self.catalog()), 1)
+        self.assertIn("m2 is already in the library", self.b_pick_repeats())
+        # A library made another way: its finished clips count too.
+        other = tempfile.mkdtemp(dir=self.tmp)
+        shutil.copy(os.path.join(many, "a.mp4"), os.path.join(other, "mine.mp4"))
+        with open(os.path.join(other, "list.json"), "w") as fh:
+            json.dump([{"file": "mine.mp4", "from": "elsewhere/x.mov"}], fh)
+        self.home = tempfile.mkdtemp(dir=self.tmp)
+        self.b("scan", many)
+        self.assertIn("1 finished clips", self.b("used", other))
+        self.b("stills")
+        self.b("consent", "--agreed")
+        self.sheets()
+        self.save(self.moment(self.files()["b.mp4"], 1.5, 5, "Again"))
+        self.assertIn("no new moments", self.b("pick", ok=False))
+
+    def b_pick_repeats(self):
+        p, url = self.start("pick", "--repeats")
+        shown = {x["what"]: x["like"] for x in json.loads(self.call(url + "state")[1])["clips"]}
+        self.assertIn("in the library", shown["Again"])
+        self.assertEqual(shown["Other"], "")
+        self.call(url + "finish", {})
+        p.communicate(timeout=10)
+        p, url = self.start("pick")
+        self.call(url + "finish", {})
+        p.communicate(timeout=10)
+        return self.said
 
 
 class Interrupted(Base):

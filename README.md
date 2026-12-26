@@ -125,7 +125,7 @@ Step-by-step: [Claude Code](https://postonce.to/integrations/claude-code?utm_sou
 - The posts, captions and media you ask your agent to publish are sent to PostOnce and on to the platforms you choose. Nothing is published without a request from you.
 - Media files you upload go straight to PostOnce's file storage through a short-lived signed upload link, then publish from there. Uploaded media is publicly reachable so the platforms can fetch it.
 - PostOnce stores your posts, media and connected account names so it can schedule them and show your publishing history. You can disconnect accounts and revoke access at any time in [PostOnce preferences](https://postonce.to/dashboard/preferences?utm_source=github&utm_campaign=skills).
-- `broll-finder` works on your computer. The small stills it takes are seen by the AI model your agent uses, after you agree. Nothing from it goes to PostOnce unless you ask to post a video.
+- `broll-finder` works on your computer. The small stills it takes are seen by the AI model your agent uses, after you agree. Nothing from it goes to PostOnce unless you ask to post a video. Its optional search for clips you are in compares faces on your computer only, is off until you turn it on, and can be deleted with one command.
 - The skills themselves run in your agent and send nothing anywhere else. The hook vault and viral formats data ship inside the plugin.
 
 Full details: [privacy policy](https://postonce.to/privacy-policy?utm_source=github&utm_campaign=skills) · [terms](https://postonce.to/tos?utm_source=github&utm_campaign=skills).
