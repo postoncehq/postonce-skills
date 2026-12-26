@@ -81,14 +81,18 @@ On a Mac, bedrooms, bathrooms, pools, swimwear, bank cards and people in the dar
 **Blurred first.** `broll sheets` makes blurred sheets of everything the user hasn't checked. Open each one and look only for what might be private: beds, baths, bare skin, dim rooms with people, cards and papers. Then report the whole sheet:
 
 ```
-broll screen blur-00001 --private v7 --unsure v12 v30
+broll screen blur-00001 --private v7 --unsure v12 v30 --skip v3 v9
 ```
 
-Leave out the flags if nothing stands out. When in doubt, use `--unsure`: it holds the file back until the user has looked. Use `--private` when it is clearly private.
+`--skip` leaves out what is plainly useless even when blurred, such as a selfie filling the frame or a face filter. A phone or chat app folder is full of these, and skipping them here saves many clear sheets. Skip only what you are sure of; `broll list --reason "not useful"` shows them and `broll restore` brings one back.
+
+Do this step even when files were already held back on the computer: that check misses close-ups of couples and beds. Leave out the flags if nothing stands out. When in doubt, use `--unsure`: it holds the file back until the user has looked. Use `--private` when it is clearly private.
 
 **Then clear.** Run `broll sheets` again and open the clear sheets it lists. Every still has a label: `v12 6.0` is second 6.0 of video 12.
 
 Read [references/choosing.md](references/choosing.md) once before the first sheet. In short: something is happening, or there is real emotion or a real place. Skip talking to the camera and flat shots. **Search wide:** offer everything decent, never hide a clip because you rate it low, and never drop a whole subject.
+
+**Sideways video?** Run `broll turn v12 --by 270` (degrees clockwise: 90, 180 or 270). Strips, previews and cut clips are then upright. Chat apps save many videos this way.
 
 **Every clip opens on movement.** Get a closer look, then go frame by frame where the action begins, and set `from` to that second:
 
@@ -121,9 +125,9 @@ JSON
 
 With `--label`, leave out `from` and `to` to use the whole clip, or give them to mark where the action is. These clips go straight into the library.
 
-Optional fields: `energy`, `beat`, `shot`, `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. Add `"rotate": 90` if a picture lies on its side. If your shell has no `<<`, save the JSON to a file and pass its path.
+Optional fields: `energy`, `beat`, `shot`, `buckets` (more subjects it fits), `not_for`, `people`, `"proof": true` for screens, numbers and documents, `"text": true` when words are burned into the picture (captions and stickers from chat apps), and `"library": "Brand name"` when the user keeps separate libraries. Photos have no `from` and `to`. If your shell has no `<<`, save the JSON to a file and pass its path.
 
-**Keep the first round small.** Offer 5 or 6 clips that differ as much as possible: other scenes, close and wide, with and without the user. Then go to step 5 straight away. What they keep and reject tells you what to look for in the rest. Do the same when you start on a new event. With `--label` there is no first round, so show the user your first few labels instead.
+**Keep the first round small.** Offer 5 or 6 clips that differ as much as possible: other scenes, close and wide, with and without the user. Then go to step 5 straight away. What they keep and reject tells you what to look for in the rest. Do the same when you start on a new event. In later rounds, spread the clips over the feelings list instead of offering more of what is easy to find, so the library can serve any script. With `--label` there is no first round, so show the user your first few labels instead.
 
 Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pick after each batch.
 
@@ -133,7 +137,7 @@ Repeat steps 3 and 4 until `broll status` shows nothing left, or let the user pi
 broll pick --open
 ```
 
-A page on their computer plays one clip at a time. **Right arrow keeps, left arrow rejects, up arrow undoes.** It works offline with no account. Each choice is saved to `choices.json` straight away, so they can stop and come back. Don't make choices for them. Many small previews can take a minute, so tell the user the page is coming.
+A page on their computer plays one clip at a time. **Right arrow keeps, left arrow rejects, up arrow undoes.** It works offline with no account. Each choice is saved to `choices.json` straight away, so they can stop and come back. If they choose everything and forget to click Finish, the page closes by itself after 3 minutes. Don't make choices for them. Many small previews can take a minute, so tell the user the page is coming.
 
 **If they keep nothing from a round, stop and find out why before you offer more.** The page asks them, and they can skip it. `broll pick` prints their answer, and `broll status` repeats it later. If they skipped it, ask once in chat. Don't guess the reason, and don't offer more of the same.
 
@@ -162,7 +166,7 @@ broll find --feeling sad --feeling lonely
 broll find "the day it all worked" --beat win --after 2023-01-01
 ```
 
-A line is matched by its words and by the feeling it asks for, so "I was terrified" finds nervous clips. It still misses some clips that mean the same in other words. If the results are weak, run `broll find --all` and judge by meaning. Add `--library "Brand name"` when there are separate libraries.
+A line is matched by its words and by the feeling it asks for, so "I was terrified" finds nervous clips. It still misses some clips that mean the same in other words. If the results are weak, run `broll find --all` and judge by meaning. Add `--library "Brand name"` when there are separate libraries, and `--no-text` to leave out clips with words on the picture, which clash with captions.
 
 Finding moments is generous; matching a line is strict. A clip must pass **both** checks:
 

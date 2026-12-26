@@ -179,18 +179,18 @@ class Project:
               id integer primary key, path text unique, source text, rel text, kind text, size int, mtime real,
               quick text, duration real, w int, h int, fps real, hdr text, orient int default 1,
               date text, date_from text, status text, reason text, frames text, hashes text,
-              checked int default 0, mode text default 'find', taken text);
+              checked int default 0, mode text default 'find', taken text, turn int default 0);
             create index if not exists files_status on files(status);
             create index if not exists files_quick on files(quick);
-            create table if not exists sheets(name text primary key, ids text, reviewed int default 0);
+            create table if not exists sheets(name text primary key, ids text, reviewed int default 0, tiles text);
             create table if not exists moments(
               id integer primary key, file int, start real, stop real, data text, unique(file, start, stop));
             create table if not exists settings(key text primary key, value text);
         """)
-        have = {r[1] for r in self.db.execute("pragma table_info(files)")}
-        for col, kind in (("checked", "int default 0"), ("mode", "text default 'find'"), ("taken", "text")):
-            if col not in have:  # a project made by an earlier version
-                self.db.execute(f"alter table files add column {col} {kind}")
+        for table, col, kind in (("files", "checked", "int default 0"), ("files", "mode", "text default 'find'"),
+                                 ("files", "taken", "text"), ("files", "turn", "int default 0"), ("sheets", "tiles", "text")):
+            if col not in {r[1] for r in self.db.execute(f"pragma table_info({table})")}:
+                self.db.execute(f"alter table {table} add column {col} {kind}")  # a project made by an earlier version
 
     def path(self, *parts):
         return os.path.join(self.home, *parts)
@@ -521,23 +521,33 @@ def cmd_scan(pr, a):
     show_estimate(pr)
 
 
-def leave_out(pr, fid, why):
-    """Skip a file and make sure no sheet the AI has yet to open still contains it."""
+def leave_out(pr, gone, why):
+    """Skip files and make sure no sheet the AI has yet to open still contains them."""
+    gone = {gone} if isinstance(gone, int) else set(gone)
+    if not gone:
+        return
     for s in pr.db.execute("select * from sheets where reviewed=0").fetchall():
         ids = json.loads(s["ids"])
-        if fid in ids:
+        if gone & set(ids):
             p = pr.path("sheets", s["name"] + ".jpg")
+            left = [t for t in json.loads(s["tiles"] or "[]") if t[0] not in gone]
+            if left:  # a blurred sheet keeps its name and the other files
+                draw_blurred(pr, p, left)
+                pr.db.execute("update sheets set ids=?, tiles=? where name=?",
+                              (json.dumps(sorted({t[0] for t in left})), json.dumps(left), s["name"]))
+                continue
             if os.path.exists(p):
                 os.remove(p)
             pr.db.execute("delete from sheets where name=?", (s["name"],))
             pr.db.executemany("update files set status=case when status='sheet' then 'new' else 'ready' end "
                               "where id=? and status in ('sheet','blur','clear')", [(i,) for i in ids])
-    pr.mark(fid, "skipped", why)
+    for i in gone:
+        pr.mark(i, "skipped", why)
     pr.db.commit()
-    path = pr.file(fid)["path"]
+    paths = {pr.file(i)["path"] for i in gone}
     for lib in libraries(pr):
         cat = open_library(lib)
-        left = [c for c in cat["clips"] if not (c.get("in_place") and c["source"] == path)]
+        left = [c for c in cat["clips"] if not (c.get("in_place") and c["source"] in paths)]
         if len(left) < len(cat["clips"]):
             save_catalog(lib, {**cat, "clips": left})
 
@@ -551,16 +561,15 @@ def libraries(pr):
 
 def cmd_exclude(pr, a):
     pats, rules = update_rules(pr, a)
-    n = 0
+    gone = {}
     for r in pr.db.execute("select * from files where status<>'skipped'").fetchall():
         why = "excluded" if excluded(r["rel"], pats) else date_block(r, rules)
         if why:
-            leave_out(pr, r["id"], why)
-            n += 1
-    for i in a.id or []:
-        leave_out(pr, pr.file(file_id(i))["id"], "excluded")
-        n += 1
-    say(f"Left out {n} more files. Rules now: {pats or 'no names'}; dates {rules}.")
+            gone[r["id"]] = why
+    gone.update((pr.file(file_id(i))["id"], "excluded") for x in a.id or [] for i in x)
+    for why in set(gone.values()):
+        leave_out(pr, [i for i in gone if gone[i] == why], why)
+    say(f"Left out {len(gone)} more files. Rules now: {pats or 'no names'}; dates {rules}.")
 
 
 def near(a, b):
@@ -577,21 +586,19 @@ def leave_out_private(pr, ids):
     kept = {r["id"] for r in moment_rows(pr) if pr.choices().get(f"m{r['mid']}", {}).get("keep")}
     times = pr.get("private_times", [])
     found = [pr.file(i) for i in ids]
-    for r in found:
-        leave_out(pr, r["id"], "private")
-        if r["taken"]:
-            times.append(r["taken"])
+    leave_out(pr, ids, "private")
+    times += [r["taken"] for r in found if r["taken"]]
     pr.set("private_times", sorted(set(times)))
-    around = copies = 0
+    around, copies = [], []
     for r in pr.db.execute("select * from files where status<>'skipped'").fetchall():
         if any(alike(r, p) for p in found):
-            leave_out(pr, r["id"], "private")
-            copies += 1
+            copies.append(r["id"])
         elif r["id"] not in kept and any(near(r["taken"], p["taken"]) for p in found):
-            leave_out(pr, r["id"], "same evening as a private clip")
-            around += 1
+            around.append(r["id"])
+    leave_out(pr, copies, "private")
+    leave_out(pr, around, "same evening as a private clip")
     if found:
-        say(f"Left out {len(found)} private files, {copies} copies and {around} files filmed within 6 hours of them. "
+        say(f"Left out {len(found)} private files, {len(copies)} copies and {len(around)} files filmed within 6 hours of them. "
             "Tell the person how many, not what they showed. `restore` brings back any they want.")
         if any(not r["taken"] for r in found):
             say("  Some have no recording time, so others from that evening could not be found. Ask the person.")
@@ -703,11 +710,44 @@ def shape(r):
     return "tall" if x < .85 else "wide" if x > 1.18 else "square"
 
 
-def grab(pr, r, t, cell, src=None, orient=1, large=None):
+QUARTER = {90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
+
+
+def seen_shape(r):
+    """The shape after turning a sideways file upright. `shape` stays as stored, so copies still match."""
+    return {"tall": "wide", "wide": "tall"}.get(shape(r), "square") if r["turn"] in (90, 270) else shape(r)
+
+
+def turned(pic, cell, out, by):
+    """A still, turned clockwise and fitted to the other cell shape."""
+    (w, h), (ow, oh) = cell, out
+    rows = []
+    for y in range(oh):
+        for x in range(ow):
+            u, v = (x + .5) / ow, (y + .5) / oh
+            u, v = {90: (v, 1 - u), 180: (1 - u, 1 - v), 270: (1 - v, u)}[by]
+            i = (int(v * h) * w + int(u * w)) * 3
+            rows.append(pic[i:i + 3])
+    return b"".join(rows)
+
+
+def cmd_turn(pr, a):
+    """Remember which way up a sideways file goes. The original stays as it is."""
+    for i in a.id:
+        pr.db.execute("update files set turn=? where id=?", (a.by, pr.file(file_id(i))["id"]))
+    pr.db.commit()
+    for s in pr.db.execute("select * from sheets where reviewed=0 and tiles is not null").fetchall():
+        tiles = json.loads(s["tiles"])
+        if {t[0] for t in tiles} & {file_id(i) for i in a.id}:
+            draw_blurred(pr, pr.path("sheets", s["name"] + ".jpg"), tiles)
+    say(f"{len(a.id)} files will be shown, previewed and cut turned {a.by} degrees clockwise.")
+
+
+def grab(pr, r, t, cell, src=None, orient=1, large=None, by=None):
     """One still as raw pixels, plus 17 x 8 numbers used to spot blur, darkness and copies.
     With large, also writes a bigger picture there for the scene check, which misses too much in tiny ones."""
     w, h = cell
-    turn = TURN.get(orient, "")
+    turn = TURN.get(orient, "") if by is None else QUARTER.get(by, "")
     seek = [] if r["kind"] == "photo" else ["-ss", f"{t:.3f}"]
     # Photos are turned here from their own EXIF, because ffmpeg versions differ in whether they do it.
     flags = ["-noautorotate"] if r["kind"] == "photo" else []
@@ -959,11 +999,28 @@ def clock(t):
     return f"{t:.1f}" if t < 1000 else f"{t:.0f}"
 
 
-def load_cells(pr, r):
-    w, h = CELLS[shape(r)]
+def load_cells(pr, r, only=None):
+    """The stills of one file, upright. only: which ones, when not all are needed."""
+    w, h = cell = CELLS[shape(r)]
     with open(pr.cells(r["id"]), "rb") as f:
         raw = zlib.decompress(f.read())
-    return [raw[i:i + w * h * 3] for i in range(0, len(raw), w * h * 3)]
+    pics = [raw[i:i + w * h * 3] for i in range(0, len(raw), w * h * 3)]
+    pics = pics if only is None else [pics[i] for i in only]
+    return [turned(p, cell, CELLS[seen_shape(r)], r["turn"]) for p in pics] if r["turn"] else pics
+
+
+def draw_blurred(pr, path, tiles):
+    """Draw a blurred sheet. tiles: [[file, which still]] in order, so it can be drawn again without a file."""
+    by_file = {}
+    for i, k in tiles:
+        by_file.setdefault(i, []).append(k)
+    cut, form = [], None
+    for g, (i, ks) in enumerate(by_file.items()):
+        r = pr.file(i)
+        form = form or seen_shape(r)  # one sheet, one tile size, even if a file was turned later
+        for pic in load_cells(pr, r, ks):
+            cut.append((blurred(pic, CELLS[seen_shape(r)], SMALL[form]), label(r)[:SMALL[form][0] // 12], g))
+    save_sheet(path, cut, SMALL[form])
 
 
 def cmd_sheets(pr, a):
@@ -988,9 +1045,9 @@ def lay_out(pr, files, blur):
     """Fill sheets with stills, one shape at a time. Returns how many sheets were made."""
     prefix, made = ("blur" if blur else "sheet"), 0
     for form, cell in CELLS.items():
-        rows, out = [r for r in files if shape(r) == form], SMALL[form] if blur else cell
+        rows, out = [r for r in files if seen_shape(r) == form], SMALL[form] if blur else cell
         room = (SHEET_W // out[0]) * (SHEET_H // (out[1] + BAR))
-        page_of, ids = [], []
+        page_of, ids, tiles = [], [], []
 
         def flush():
             nonlocal made
@@ -999,19 +1056,22 @@ def lay_out(pr, files, blur):
             n = pr.get("last_" + prefix, 0) + 1
             name = f"{prefix}-{n:05d}"
             save_sheet(pr.path("sheets", name + ".jpg"), page_of, out)
-            pr.db.execute("insert into sheets(name,ids) values(?,?)", (name, json.dumps(sorted(set(ids)))))
+            pr.db.execute("insert into sheets(name,ids,tiles) values(?,?,?)",
+                          (name, json.dumps(sorted(set(ids))), json.dumps(tiles) if blur else None))
             pr.set("last_" + prefix, n)
             made += 1
             page_of.clear()
             ids.clear()
+            tiles.clear()
 
         for g, r in enumerate(rows):
-            pics = list(zip(load_cells(pr, r), json.loads(r["frames"])))
+            pics = [(p, t, k) for k, (p, t) in enumerate(zip(load_cells(pr, r), json.loads(r["frames"])))]
             if page_of and len(page_of) + len(pics) > room:  # keep each file on one sheet where it fits
                 flush()
             while pics:
                 part, pics = pics[:room - len(page_of)], pics[room - len(page_of):]
-                for pic, t in part:
+                for pic, t, k in part:
+                    tiles.append([r["id"], k])
                     text = label(r) + ("" if blur or r["kind"] == "photo" else " " + clock(t))
                     page_of.append((blurred(pic, cell, out) if blur else pic, text[:out[0] // 12], g))
                 ids.append(r["id"])
@@ -1034,17 +1094,19 @@ def cmd_screen(pr, a):
         if not row or not name.startswith("blur-"):
             raise Stop(f"{name} is not a blurred sheet waiting to be looked at.")
         ids |= set(json.loads(row["ids"]))
-    private, unsure = [{file_id(x) for x in v or []} for v in (a.private, a.unsure)]
-    if (private | unsure) - ids:
-        raise Stop("These are not on the sheets you named: " + ", ".join(map(str, sorted((private | unsure) - ids))))
+    private, unsure, skip = [{file_id(x) for x in v or []} for v in (a.private, a.unsure, a.skip)]
+    named = private | unsure | skip
+    if named - ids:
+        raise Stop("These are not on the sheets you named: " + ", ".join(map(str, sorted(named - ids))))
     pr.db.executemany("update sheets set reviewed=1 where name=?", [(n,) for n in names])
     waiting = {i for (x,) in pr.db.execute("select ids from sheets where reviewed=0 and name like 'blur-%'")
                for i in json.loads(x)}  # a long video can cover several sheets: all of them must be fine
-    for i in ids - private - unsure - waiting:
+    for i in ids - named - waiting:
         pr.db.execute("update files set status='clear' where id=? and status='blur'", (i,))
     for i in unsure:
         pr.mark(i, "held", "maybe private")
     pr.db.commit()
+    leave_out(pr, skip - private - unsure, "not useful")
     leave_out_private(pr, sorted(private))
     ok = pr.count("status='clear'")
     say(f"{ok} files are ready for clear sheets. Run `sheets`." if not waiting else
@@ -1076,7 +1138,7 @@ def cmd_strip(pr, a):
     todo = [(r, t, cell) for r, cell, times, _ in jobs for t in times]
     for kind in {r["hdr"] for r, _, _, _ in jobs if r["hdr"]}:
         hdr_table(pr, kind)
-    got = each(lambda x: grab(pr, x[0], x[1], x[2]), todo, workers())
+    got = each(lambda x: grab(pr, x[0], x[1], x[2], by=x[0]["turn"]), todo, workers())
     for r, cell, times, out in jobs:
         frames = [g for g in [next(got) for _ in times] if g]
         if not frames:
@@ -1097,7 +1159,7 @@ def strip_plan(pr, name, start, stop, fps):
     if stop <= start:
         raise Stop(f"That range is empty. {label(r)} is {r['duration']:.1f} s long.")
     n = min(24, max(2, round((stop - start) * fps)))
-    cell = {"tall": (220, 390), "wide": (440, 248), "square": (330, 330)}[shape(r)]
+    cell = {"tall": (220, 390), "wide": (440, 248), "square": (330, 330)}[seen_shape(r)]
     times = [round(min(start + i * (stop - start) / n, r["duration"] - .15), 2) for i in range(n)]
     return r, cell, times, pr.path("strips", f"{label(r)}-{start:g}-{stop:g}.jpg")
 
@@ -1125,7 +1187,7 @@ def cmd_moments(pr, a):
             if r["status"] != "sheet":
                 raise Stop(f"file was left out ({r['reason']})" if r["status"] == "skipped" else
                            "file has not been shown on a clear sheet yet")
-            keep = check_labels(m)
+            keep = check_labels({"rotate": r["turn"], **m})
             if r["kind"] == "photo":
                 t0 = t1 = 0
             elif r["mode"] == "label" and "from" not in m:
@@ -1186,7 +1248,7 @@ def check_labels(m, partial=False):
 
 
 LABELS = ("what", "bucket", "buckets", "emotion", "feelings", "energy", "beat", "shot", "good_for", "not_for",
-          "people", "proof")
+          "people", "proof", "text")
 
 
 def entry_for(r, m, file, t0, t1, **more):
@@ -1197,7 +1259,7 @@ def entry_for(r, m, file, t0, t1, **more):
     return dict(file=file, kind=kind, media=r["kind"], description=m["what"], bucket=m["bucket"],
                 buckets=list(dict.fromkeys([m["bucket"], *m.get("buckets", [])])), emotion=m["emotion"],
                 feelings=m["feelings"], energy=m.get("energy", ""), beat=m.get("beat", ""), shot=m.get("shot", ""),
-                good_for=m["good_for"], not_for=m.get("not_for", []), people=m.get("people", ""), date=date,
+                good_for=m["good_for"], not_for=m.get("not_for", []), people=m.get("people", ""), text=bool(m.get("text")), date=date,
                 date_from=r["date_from"] if date else None, use=USES[kind],
                 moments=[] if photo else [{"from": round(t0, 2), "to": round(t1, 2), "what": m["what"]}], **more)
 
@@ -1219,7 +1281,8 @@ def label_in_place(pr, name, clips):
         photo = r["kind"] == "photo"
         e = entry_for(r, m, r["path"], t0, t1, seconds=None if photo else round(r["duration"], 2), width=r["w"],
                       height=r["h"], source=r["path"], source_from=None if photo else 0,
-                      source_to=None if photo else round(r["duration"], 2), pick_from=t0, pick_to=t1, in_place=True)
+                      source_to=None if photo else round(r["duration"], 2), pick_from=t0, pick_to=t1, in_place=True,
+                      rotate=m.get("rotate", 0))
         e["not_for"] = list(dict.fromkeys([*e["not_for"], *learned.get(r["path"], [])]))
         cat["clips"].append(e)
     save_catalog(lib, cat)
@@ -1232,7 +1295,7 @@ def moment_rows(pr):
 
 
 def video_filter(pr, r, m, longest, vertical=False, quick=False):
-    turn = {90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}.get(m.get("rotate"), "")
+    turn = QUARTER[m["rotate"]] + "," if m.get("rotate") else ""
     w, h = (r["h"], r["w"]) if m.get("rotate") in (90, 270) else (r["w"], r["h"])
     crop = ""
     if vertical:
@@ -1268,8 +1331,7 @@ def encode(pr, r, m, t0, t1, out, longest, crf, preset, sound=False, vertical=Fa
 def photo_out(pr, r, m, out, longest):
     with tempfile.TemporaryDirectory() as tmp:
         src, orient = photo_input(r, tmp)
-        turn = ",".join(x for x in (TURN.get(orient), {90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
-                                    .get(m.get("rotate"))) if x)
+        turn = ",".join(x for x in (TURN.get(orient), QUARTER.get(m.get("rotate"))) if x)
         size = f"scale='min({longest},iw)':'min({longest},ih)':force_original_aspect_ratio=decrease"
         data, err = run([tool("ffmpeg"), "-v", "error", "-noautorotate", "-i", src, "-vf",
                          (turn + "," if turn else "") + size, "-map_metadata", "-1", "-frames:v", "1", "-q:v", "2",
@@ -1315,7 +1377,7 @@ class Pages(http.server.ThreadingHTTPServer):
 
     def __init__(self, port, routes, posts):
         self.routes, self.posts, self.token = routes, posts, secrets.token_urlsafe(16)
-        self.lock, self.finished = threading.Lock(), False
+        self.lock, self.finished, self.last = threading.Lock(), False, time.monotonic()
         super().__init__(("127.0.0.1", port), Handler)
 
 
@@ -1327,6 +1389,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def allowed(self):
         """Only this page, on this computer: checks the host, the origin and a one-time key in the address."""
+        self.server.last = time.monotonic()
         port = self.server.server_address[1]
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
@@ -1407,11 +1470,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
 
 
-def serve(server, name, open_it):
+def serve(server, name, open_it, done=None, idle=0):
+    """Runs until Finish. With done, also stops once done() is true and the page has been quiet for idle seconds."""
     url = f"http://127.0.0.1:{server.server_address[1]}/{server.token}/"
     say(f"{name}: {url}\nIt runs only on this computer. Leave this command running until the person clicks Finish.")
     if open_it:
         webbrowser.open(url)
+    def watch():
+        while not server.finished:
+            time.sleep(min(1, idle / 4))
+            if done() and time.monotonic() - server.last > idle:
+                say("Everything was chosen, so the page closed by itself.")
+                return server.shutdown()
+
+    if done and idle:
+        threading.Thread(target=watch, daemon=True).start()
     try:
         server.serve_forever(poll_interval=.2)
     except KeyboardInterrupt:
@@ -1435,7 +1508,7 @@ def cmd_pick(pr, a):
     told = []
     info = [{"id": f"m{r['mid']}", "photo": r["kind"] == "photo", "what": m["what"],
              "bucket": ("Proof · " if m.get("proof") else "") + m["bucket"], "library": m.get("library", ""), "feelings": m["feelings"],
-             "emotion": m["emotion"], "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
+             "emotion": m["emotion"], "text": bool(m.get("text")), "good_for": m["good_for"], "date": r["date"] if r["date_from"] != "file" else "",
              "file": label(r)} for r, m, _ in clips]
 
     def state(_):
@@ -1468,7 +1541,7 @@ def cmd_pick(pr, a):
 
     server = Pages(a.port, [("/", lambda _: (page("picker.html"), "text/html; charset=utf-8")), ("/state", state),
                             ("/clip/", clip)], {"/choose": choose, "/finish": finish})
-    serve(server, "Picker", a.open)
+    serve(server, "Picker", a.open, lambda: set(media) <= set(pr.choices()), a.idle)
     c = pr.choices()
     say(f"Kept {sum(c[k]['keep'] for k in media if k in c)}, said no to "
         f"{sum(not c[k]['keep'] for k in media if k in c)}, {sum(k not in c for k in media)} still to decide. "
@@ -1508,7 +1581,7 @@ def cmd_check(pr, a):
         r = rows.get(int(i)) if i.isdigit() else None
         if not r:
             return None
-        w, h = CELLS[shape(r)]
+        w, h = CELLS[seen_shape(r)]
         pics = load_cells(pr, r)
         n = min(len(pics), 4)
         pics = [pics[k * len(pics) // n] for k in range(n)]
@@ -1547,8 +1620,8 @@ def cmd_check(pr, a):
 # ---------- the library ----------
 
 FIELDS = ["file", "kind", "media", "description", "bucket", "buckets", "emotion", "feelings",
-          "energy", "beat", "shot", "good_for", "not_for", "people", "date",
-          "date_from", "seconds", "width", "height", "source", "source_from", "source_to", "use", "in_place"]
+          "energy", "beat", "shot", "good_for", "not_for", "people", "text", "date",
+          "date_from", "seconds", "width", "height", "source", "source_from", "source_to", "use", "in_place", "rotate"]
 USES = {
     "broll": "cut in at moments.from, where the movement starts; the seconds around it are spare",
     "photo": "a plain picture: choose the crop and add a zoom in the edit",
@@ -1566,6 +1639,8 @@ Short clips cut from my own footage. The originals were not changed.
 - `emotion` is what shows on the person. `feelings` is the mood the clip gives a video, from a fixed list, so
   "sad" or "achievement" always finds the same kind of clip. `beat` is the part of a story it suits.
 - `good_for` lists the kinds of script lines a clip suits, `not_for` the ones it was tried for and failed.
+- `text`: true means words are burned into the picture, such as a caption from a chat app.
+- `rotate` is how many degrees clockwise to turn the clip in the edit. Cut clips are already upright.
 - `in_place`: true means the clip stayed in its own folder and `file` is its full path.
 - `source`, `source_from` and `source_to` say which original a clip came from, in seconds.
 
@@ -1801,6 +1876,7 @@ def cmd_find(pr, a):
             raise Stop(f"'{x}' is not on the list. Use: {', '.join(known)}")
     clips = [c for c in cat["clips"] if (not a.feeling or set(a.feeling) & set(c["feelings"]))
              and (not a.beat or c["beat"] == a.beat) and (not a.energy or c["energy"] == a.energy)
+             and not (a.no_text and c.get("text"))
              and (not a.after or (c["date"] or "") >= parse_day(a.after))
              and (not a.before or "0" < (c["date"] or "") <= parse_day(a.before))]
     if not clips:
@@ -1831,7 +1907,8 @@ def cmd_find(pr, a):
                         "emotion": c["emotion"], "feelings": c["feelings"], "energy": c["energy"],
                         "beat": c["beat"], "good_for": c["good_for"], "not_for": c["not_for"],
                         "date": c["date"], "cut_in_at": c["moments"][0]["from"] if c["moments"] else None,
-                        "seconds": c["seconds"]},
+                        "seconds": c["seconds"], **({"text": "has words on the picture"} if c.get("text") else {}),
+                        **({"rotate": c["rotate"]} if c.get("rotate") else {})},
                        ensure_ascii=False))
 
 
@@ -1948,7 +2025,7 @@ def main():
     rules(s)
     s = add("exclude", cmd_exclude, "leave out more folders, apps, dates or files")
     rules(s)
-    s.add_argument("--id", action="append", help="one file, e.g. v12")
+    s.add_argument("--id", action="append", nargs="+", help="single files, e.g. v12 v15")
     s = add("restore", cmd_restore, "bring back files that were left out")
     s.add_argument("id", nargs="+")
     s = add("consent", cmd_consent, "record that the person agreed to show stills to the AI")
@@ -1967,6 +2044,10 @@ def main():
     s.add_argument("sheet", nargs="+")
     s.add_argument("--private", nargs="+", metavar="ID", help="leave out, with copies and the same evening")
     s.add_argument("--unsure", nargs="+", metavar="ID", help="hold back until the person has looked")
+    s.add_argument("--skip", nargs="+", metavar="ID", help="leave out as clearly not useful, such as a plain selfie")
+    s = add("turn", cmd_turn, "say which way up a sideways file goes")
+    s.add_argument("id", nargs="+")
+    s.add_argument("--by", type=int, choices=(0, 90, 180, 270), required=True, help="degrees clockwise")
     s = add("private", cmd_private, "leave out private files, their copies and the same evening")
     s.add_argument("id", nargs="+")
     s = add("strip", cmd_strip, "a closer look at parts of videos: strip v12:4-9 v15:0-3")
@@ -1978,6 +2059,8 @@ def main():
     s.add_argument("file")
     s = add("pick", cmd_pick, "a local page: right arrow keeps, left rejects, up undoes")
     s.add_argument("--port", type=int, default=0)
+    s.add_argument("--idle", type=float, default=180,
+                   help="close this many seconds after everything is chosen, even without Finish (default 180; 0 = never)")
     s.add_argument("--open", action="store_true", help="open the browser")
     s = add("cut", cmd_cut, "cut the kept moments into the library")
     s.add_argument("--library", help="folder for the clips (default: library inside the home folder)")
@@ -1994,6 +2077,7 @@ def main():
     s.add_argument("--energy", choices=ENERGY)
     s.add_argument("--after", metavar="YYYY-MM-DD", help="only clips filmed from this day on")
     s.add_argument("--before", metavar="YYYY-MM-DD", help="only clips filmed up to this day")
+    s.add_argument("--no-text", action="store_true", help="leave out clips with words burned into the picture")
     s.add_argument("--all", action="store_true", help="list every clip, best word matches first")
     s = add("fix", cmd_fix, "correct a clip's labels in the catalog")
     s.add_argument("file")

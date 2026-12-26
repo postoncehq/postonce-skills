@@ -59,6 +59,7 @@ Stills rarely show who won. Look at the seconds after the end, where the reactio
 | `shot` | `close`, `medium`, `wide`, `pov` or `screen`. Helps an editor vary the shots. |
 | `good_for` | 2 to 4 kinds of script lines it suits, in the words a person would say: "nobody saw the work", not "perseverance". |
 | `not_for` | Optional. Lines it seems to suit but doesn't, such as smiling in a clip about fear. |
+| `text` | `true` when words are burned into the picture. Say in `what` what the clip shows, not what the words say. |
 | `people` | Optional. "none", "one person", "a group", or "me" when the user is in it, going by how they described themselves. Names only if the user gives them. |
 
 **Suggest the buckets from this person's own footage and topics.** After the first few sheets, propose 6 to 12 that fit their life, such as "Orders and stock" for a shop owner or "Matches" for an athlete, and agree on them before labelling the rest. Then keep to that list.

@@ -296,6 +296,50 @@ class Private(Base):
         self.assertEqual((f["exact.mp4"]["why"], f["small.mp4"]["why"], f["20240301_233000.mp4"]["why"]),
                          ("duplicate file", "private", "same evening as a private clip"))
 
+    def test_leaving_out_while_blurred_sheets_wait(self):
+        import sqlite3
+        self.b("scan", self.src)
+        self.b("stills")
+        self.b("consent", "--agreed")
+        self.b("sheets")
+        f = self.files()
+        tall, side, wide = f["copy.mp4"]["id"], f[os.path.join("trip", "phone rotated.mov")]["id"], f[os.path.join("trip", "hlg.mov")]["id"]
+
+        def waiting():
+            db = sqlite3.connect(os.path.join(self.home, "project.db"))
+            out = {n: json.loads(i) for n, i in db.execute("select name, ids from sheets where reviewed=0")}
+            db.close()
+            return out
+
+        was = waiting()
+        name = next(n for n, ids in was.items() if int(tall[1:]) in ids)
+        path = os.path.join(self.home, "sheets", name + ".jpg")
+        size = lambda: info(path)["streams"][0]["width"]
+        before = size()
+        self.b("exclude", "--id", tall)
+        self.assertEqual(waiting(), {**was, name: [i for i in was[name] if i != int(tall[1:])]}, "same sheets, one file less")
+        self.assertLess(size(), before, "and its stills are gone from the picture")
+        self.b("turn", side, "--by", 270)
+        self.b("screen", *was, "--skip", wide)
+        out = self.b("sheets")
+        f = self.files()
+        self.assertEqual(f[os.path.join("trip", "hlg.mov")]["why"], "not useful")
+        self.assertIn("1 clear", out, "the turned file now shares a sheet with the wide ones")
+        self.assertEqual(f[os.path.join("trip", "phone rotated.mov")]["status"], "sheet")
+        strip = self.b("strip", side + ":0-1").strip()
+        s = info(strip)["streams"][0]
+        self.assertEqual((s["width"], s["height"]), (1320, 264), "three wide frames")
+        # Red was at the top; a quarter turn to the left puts it on the left.
+        r, g, b = rgb(strip, "20:150:10:60")
+        self.assertTrue(r > 200 and g < 60 and b < 60, (r, g, b))
+        self.save(self.moment(f[os.path.join("trip", "phone rotated.mov")], text=True))
+        self.keep(1)
+        self.b("cut")
+        c = self.catalog()[0]
+        self.assertEqual((c["width"], c["height"], c["text"]), (1920, 1080, True))
+        self.assertIn("has words on the picture", self.b("find", "--all"))
+        self.assertIn("No clip fits", self.b("find", "--all", "--no-text"))
+
     def test_scenes(self):
         import broll
         self.assertEqual(broll.scene_reason({"bedroom": .3, "people": .9}, 120), "maybe private: bedroom")
@@ -368,8 +412,8 @@ class Labels(Base):
 
 
 class Pages(Base):
-    def start(self, name):
-        p = subprocess.Popen(self.cmd(name), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def start(self, *name):
+        p = subprocess.Popen(self.cmd(*name), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in p.stdout:
             m = re.search(r"http://\S+", line)
             if m:
@@ -419,6 +463,13 @@ class Pages(Base):
         self.call(url + "finish", {})
         out, _ = p.communicate(timeout=10)
         self.assertIn("Kept 1, said no to 0, 2 still to decide", out)
+        p, url = self.start("pick", "--idle", 1)
+        time.sleep(1.6)
+        for i in ("m2", "m3"):  # still open after a quiet spell, because not everything was chosen
+            self.assertEqual(self.call(url + "choose", {"id": i, "keep": False})[0], 200)
+        out, _ = p.communicate(timeout=10)  # no Finish
+        self.assertIn("closed by itself", out)
+        self.assertIn("Kept 1, said no to 2, 0 still", out)
 
     def test_a_rejected_round(self):
         f = self.ready()

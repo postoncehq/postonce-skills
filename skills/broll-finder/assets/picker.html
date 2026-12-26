@@ -51,6 +51,11 @@ button:disabled{opacity:.4;cursor:default}
 <script>
 const $ = id => document.getElementById(id);
 const base = location.pathname;
+// Tells the picker someone is still answering, so it does not close by itself.
+let told = 0;
+const awake = () => { if (Date.now() - told > 20000) { told = Date.now(); fetch(base + 'state').catch(() => {}); } };
+$('why').addEventListener('input', awake);
+$('why').addEventListener('click', awake);
 let clips = [], choices = {}, round = [], current = null, busy = false;
 const why = new Set();
 for (const text of ["I'm not in them", 'Too far away', 'Nothing happens', 'Too much alike', 'Not my topic', 'Starts or ends at the wrong moment', 'Looks bad']) {
@@ -91,7 +96,7 @@ function show() {
   $('stage').append(media(current));
   $('what').textContent = current.what;
   $('good').textContent = 'Good for: ' + current.good_for.join(', ');
-  $('more').textContent = [current.library, current.bucket, current.emotion, ...current.feelings, current.date, current.file].filter(Boolean).join(' · ');
+  $('more').textContent = [current.library, current.bucket, current.emotion, ...current.feelings, current.date, current.text && 'Has words on it', current.file].filter(Boolean).join(' · ');
 }
 
 // The next clip only appears once this choice is saved to the file.
