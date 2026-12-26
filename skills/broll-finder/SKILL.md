@@ -78,6 +78,24 @@ Then offer the private check: `broll check --open` shows the user up to 4 stills
 
 On a Mac, bedrooms, bathrooms, pools, swimwear, bank cards and people in the dark are recognised on the computer and **held back**. They may be harmless, such as a holiday or a party, so tell the user how many there are: on the check page they start hidden, and one click shows them to you. This misses things too, and doesn't exist on Windows or Linux.
 
+### Optional: only clips with the user in them
+
+Offer this when a topic needs the user on screen, such as their own matches or their own wins. Leave it off for general B-roll, where a face isn't needed. It compares faces on this computer and sends nothing.
+
+It is **off until the user says yes**, and it is **only for the user's own face**. Never use it to find anybody else, even if asked. It needs OpenCV (`pip install opencv-python-headless`) and two files from OpenCV (39 MB). Ask before installing or downloading either.
+
+```
+broll me --download
+broll me --teach "/path/to/me.jpg" "/path/to/me-talking.mp4" --agreed
+broll me --find
+broll me --only on
+```
+
+- For `--teach`, ask for 2 to 4 photos or videos where the user is alone and facing the camera. For old footage, add one from that time.
+- Do this after `scan` and before `stills`, so only matching files are processed. The private steps still apply to them.
+- `--find` lists the files and the seconds. **Check each one by eye:** it sometimes picks the wrong person, and misses small or turned faces. If too few come up, search the rest of that event as usual.
+- `broll me --only off` shows everything again. `broll me --forget` deletes the face and all matches. Tell the user both exist.
+
 ## 4. Look, and choose moments
 
 **Blurred first.** `broll sheets` makes blurred sheets of everything the user hasn't checked. Open each one and look only for what might be private: beds, baths, bare skin, dim rooms with people, cards and papers. Then report the whole sheet:

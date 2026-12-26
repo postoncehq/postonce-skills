@@ -374,6 +374,74 @@ class Private(Base):
             self.assertIn("not checked", broll.scene_check([dict(large=still + ".gone", light=130)]))
 
 
+class FakeFaces:
+    """Stands in for OpenCV: the average colour of the picture is the person."""
+    def __init__(self, folder):
+        pass
+
+    def look(self, data, w, h):
+        import broll
+        blue, green, red = (sum(data[c::3 * 97]) for c in range(3))
+        return [(100.0, broll.unit([blue, green, red]))]
+
+
+class Me(Base):
+    def test_only_clips_with_the_person(self):
+        import argparse
+        import contextlib
+        import io
+
+        import broll
+        d = os.path.join(self.tmp, "people")
+        os.makedirs(d)
+        for name, colour in (("me old", "red"), ("me new", "0xee1111"), ("friend", "blue"), ("nobody", "green")):
+            make_clips.ff("-f", "lavfi", "-i", f"color={colour}:s=640x360:r=30:d=4", "-c:v", "libx264", "-preset",
+                          "ultrafast", "-pix_fmt", "yuv420p", os.path.join(d, name + ".mp4"))
+        selfie, friend = os.path.join(d, "me new.mp4"), os.path.join(d, "friend.mp4")
+        self.b("scan", d)
+        self.assertIn("Ask first", self.b("me", "--teach", selfie, ok=False))
+        self.assertIn("First show", self.b("me", "--only", "on", ok=False))
+        self.assertIn("Say what to do", self.b("me", ok=False))
+        pr = broll.Project(self.home)
+
+        def me(**kw):
+            a = dict.fromkeys(("download", "models", "teach", "agreed", "fresh", "find", "list", "only", "forget"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                broll.cmd_me(pr, argparse.Namespace(**{**a, "batch": 500, "minutes": 0, **kw}))
+            return out.getvalue()
+
+        real, broll.Faces = broll.Faces, FakeFaces
+        try:
+            with self.assertRaisesRegex(broll.Stop, "same person"):
+                me(teach=[selfie, friend], agreed=True)
+            self.assertFalse(os.path.exists(os.path.join(self.home, "me.json")))
+            me(teach=[selfie], agreed=True)
+            out = me(find=True)
+        finally:
+            broll.Faces = real
+        f = self.files()
+        self.assertIn("in 2 files: 2 likely", out)
+        self.assertEqual(set(re.findall(r"v\d+", out)), {f["me old.mp4"]["id"], f["me new.mp4"]["id"]})
+        if os.name != "nt":
+            self.assertEqual(os.stat(os.path.join(self.home, "me.json")).st_mode & 0o077, 0, "only this user can read it")
+        self.b("me", "--only", "on")
+        self.assertIn("from 2 files", self.b("stills"))
+        self.b("me", "--only", "off")
+        self.assertIn("from 2 files", self.b("stills"))
+        self.b("me", "--forget")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "me.json")))
+        self.assertIn("in 0 files", self.b("me", "--list"))
+        pr.db.close()
+
+    def test_wrong_model_files_are_refused(self):
+        import broll
+        for n, (_, size, _) in broll.FACE_FILES.items():
+            with open(os.path.join(self.home, n), "wb") as fh:
+                fh.truncate(size)
+        self.assertFalse(broll.models_ready(self.home))
+
+
 class Labels(Base):
     def test_label_clips_already_owned(self):
         f = self.ready("--label", "--exclude", "Family")

@@ -13,6 +13,7 @@ import fnmatch
 import hashlib
 import hmac
 import http.server
+import importlib.util
 import json
 import math
 import os
@@ -28,6 +29,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+import urllib.request
 import webbrowser
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -180,7 +182,8 @@ class Project:
               id integer primary key, path text unique, source text, rel text, kind text, size int, mtime real,
               quick text, duration real, w int, h int, fps real, hdr text, orient int default 1,
               date text, date_from text, status text, reason text, frames text, hashes text,
-              checked int default 0, mode text default 'find', taken text, turn int default 0);
+              checked int default 0, mode text default 'find', taken text, turn int default 0,
+              me real, me_at text);
             create index if not exists files_status on files(status);
             create index if not exists files_quick on files(quick);
             create table if not exists sheets(name text primary key, ids text, reviewed int default 0, tiles text);
@@ -189,7 +192,8 @@ class Project:
             create table if not exists settings(key text primary key, value text);
         """)
         for table, col, kind in (("files", "checked", "int default 0"), ("files", "mode", "text default 'find'"),
-                                 ("files", "taken", "text"), ("files", "turn", "int default 0"), ("sheets", "tiles", "text")):
+                                 ("files", "taken", "text"), ("files", "turn", "int default 0"), ("files", "me", "real"),
+                                 ("files", "me_at", "text"), ("sheets", "tiles", "text")):
             if col not in {r[1] for r in self.db.execute(f"pragma table_info({table})")}:
                 self.db.execute(f"alter table {table} add column {col} {kind}")  # a project made by an earlier version
 
@@ -548,7 +552,7 @@ def cmd_scan(pr, a):
                 on conflict(path) do update set size=excluded.size,mtime=excluded.mtime,quick=excluded.quick,
                 duration=excluded.duration,w=excluded.w,h=excluded.h,fps=excluded.fps,hdr=excluded.hdr,
                 orient=excluded.orient,date=excluded.date,date_from=excluded.date_from,status=excluded.status,
-                reason=excluded.reason,mode=excluded.mode,taken=excluded.taken""",
+                reason=excluded.reason,mode=excluded.mode,taken=excluded.taken,me=null,me_at=null""",
                 (p, root, rel, kind, st.st_size, st.st_mtime, q.get("quick"), q.get("duration"), q.get("w"),
                  q.get("h"), q.get("fps"), q.get("hdr"), q.get("orient", 1), q["date"], q["date_from"],
                  "skipped" if why else "new", why, mode, q.get("taken")))
@@ -931,7 +935,8 @@ def twin_of(pr, r, hashes):
 def cmd_stills(pr, a):
     if a.every <= 0 or 0 < a.max_per_video < 3:
         raise Stop("--every must be above 0 and --max-per-video at least 3.")
-    rows = pr.db.execute("select * from files where status='new' order by kind='photo', id limit ?", (a.batch,)).fetchall()
+    rows = pr.db.execute(f"select * from files where status='new'{only_me(pr)} order by kind='photo', id limit ?",
+                         (a.batch,)).fetchall()
     for kind in {r["hdr"] for r in rows if r["hdr"]}:
         hdr_table(pr, kind)
     start, done, frames = time.time(), 0, 0
@@ -980,6 +985,226 @@ def cmd_stills(pr, a):
         pr.set("seconds_per_still", (time.time() - start) / frames)
     say(f"Took {frames} stills from {done} files in {time.time() - start:.0f} s. Nothing has been sent anywhere.")
     show_status(pr)
+
+
+# ---------- finding the person themselves (optional, off until they turn it on) ----------
+
+# Two small models from OpenCV's own collection. The checksums make sure nothing else is ever loaded.
+FACE_FILES = {
+    "face_detection_yunet_2023mar.onnx": ("face_detection_yunet", 232589,
+                                          "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+    "face_recognition_sface_2021dec.onnx": ("face_recognition_sface", 38696353,
+                                            "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
+}
+FACE_SOURCE = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/"
+MAYBE, SURE = .363, .45  # .363 is the limit OpenCV gives for "the same person"; video needs a little more
+
+
+def models_ready(folder):
+    for name, (_, size, digest) in FACE_FILES.items():
+        p = os.path.join(folder, name)
+        if not os.path.exists(p) or os.path.getsize(p) != size:
+            return False
+        with open(p, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() != digest:
+                return False
+    return True
+
+
+def download_models(folder):
+    os.makedirs(folder, exist_ok=True)
+    for name, (part, size, digest) in FACE_FILES.items():
+        say(f"Downloading {name} ({size / 1e6:.1f} MB) from OpenCV on GitHub...")
+        try:
+            with urllib.request.urlopen(f"{FACE_SOURCE}{part}/{name}", timeout=60) as r:
+                data = r.read(size + 1)
+        except OSError as e:
+            raise Stop(f"The download failed: {e}")
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise Stop(f"{name} is not the file it should be, so it was not saved.")
+        write_atomic(os.path.join(folder, name), data)
+
+
+class Faces:
+    """Finds faces and turns each into a list of numbers to compare. Everything stays on this computer."""
+
+    def __init__(self, folder):
+        os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")  # newer versions print warnings that mean nothing here
+        try:
+            import cv2
+            import numpy
+            cv2.FaceDetectorYN, cv2.FaceRecognizerSF
+        except (ImportError, AttributeError):
+            raise Stop("This option needs OpenCV 4.8 or newer. Ask the person, then run:\n"
+                       f"  {sys.executable} -m pip install opencv-python-headless")
+        if not models_ready(folder):
+            raise Stop("This option needs two files from OpenCV (39 MB). Ask the person, then run `me --download`.")
+        self.cv2, self.np, self.folder, self.own = cv2, numpy, folder, threading.local()
+
+    def look(self, data, w, h):
+        """[(size of the face, its numbers)], biggest first."""
+        if not hasattr(self.own, "find"):  # these are not safe to share between threads
+            a, b = (os.path.join(self.folder, n) for n in FACE_FILES)
+            self.own.find = self.cv2.FaceDetectorYN.create(a, "", (w, h), .8)
+            self.own.know = self.cv2.FaceRecognizerSF.create(b, "")
+        img = self.np.frombuffer(data, self.np.uint8).reshape(h, w, 3)
+        self.own.find.setInputSize((w, h))
+        _, found = self.own.find.detect(img)
+        out = []
+        for f in found if found is not None else []:
+            if min(f[2], f[3]) < 28:  # too small to tell people apart
+                continue
+            v = self.own.know.feature(self.own.know.alignCrop(img, f)).flatten()
+            out.append((float(f[2] * f[3]), unit(v.tolist())))
+        return sorted(out, key=lambda x: -x[0])
+
+
+def unit(v):
+    n = math.sqrt(sum(x * x for x in v)) or 1
+    return [x / n for x in v]
+
+
+def same(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def face_frames(pr, r, every=2.0, most=0):
+    """(second, pixels, width, height) for stills big enough to recognise somebody."""
+    w, h = (r["h"], r["w"]) if r["turn"] in (90, 270) else (r["w"], r["h"])
+    k = min(1, 1280 / max(w, h))
+    w, h = max(2, round(w * k)), max(2, round(h * k))
+    with tempfile.TemporaryDirectory() as tmp:
+        photo = r["kind"] == "photo"
+        src, orient = photo_input(r, tmp) if photo else (r["path"], 1)
+        vf = ",".join(x for x in (TURN.get(orient), QUARTER.get(r["turn"]),
+                                  colour(pr, r, f"{w}:{h}").strip(","), "setsar=1,format=bgr24") if x)
+        for t in [0] if photo else sample_times(r["duration"], every, most):
+            out, _ = decode(r, ["-threads", "2", *(["-noautorotate"] if photo else ["-ss", f"{t:.3f}"]), "-i", src],
+                            ["-map", "0:v:0", "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], pr.home)
+            if len(out) == w * h * 3:
+                yield t, out, w, h
+
+
+def only_me(pr):
+    """An extra condition for the file list while the person only wants clips with themselves in them."""
+    if not pr.get("only_me"):
+        return ""
+    n = pr.count("me is null and status not in ('skipped','sheet')")
+    if n:
+        say(f"{n} files have not been searched for the person yet. Run `me --find`.")
+    return f" and me>={MAYBE}"
+
+
+def teach(pr, faces, path):
+    """One average face per picture or video, taken only from stills where the person is clearly the main one."""
+    p = os.path.abspath(os.path.expanduser(path))
+    ext = os.path.splitext(p)[1].lower()
+    kind = "photo" if ext in PHOTO else "video" if ext in VIDEO else None
+    if not kind or not os.path.exists(p):
+        raise Stop(f"{path} is not a photo or video that can be read.")
+    q = probe(p, kind)
+    if not q.get("w"):
+        raise Stop(f"{path} cannot be used: {q.get('error', 'unreadable')}.")
+    good, crowd = [], False
+    for _, data, w, h in face_frames(pr, {**q, "path": p, "kind": kind, "turn": 0}, 2, 12):
+        got = faces.look(data, w, h)
+        if len(got) > 1 and got[1][0] > got[0][0] / 4:
+            crowd = True
+        elif got:
+            good.append(got[0][1])
+    if not good:
+        raise Stop(f"{path}: " + ("more than one person is in it. Use one where they are alone." if crowd else
+                                  "no clear face was found. Use one that is closer and facing the camera."))
+    middle = unit([sum(x) for x in zip(*good)])
+    if min(same(middle, v) for v in good) < MAYBE:
+        raise Stop(f"{path}: it seems to show different people. Use one where they are alone.")
+    return middle
+
+
+def cmd_me(pr, a):
+    """Find clips the person is in themselves. Off until they ask for it; only for their own face."""
+    mine, folder = pr.path("me.json"), a.models or pr.get("models") or pr.path("models")
+    if a.forget:
+        if os.path.exists(mine):
+            os.remove(mine)
+        pr.db.execute("update files set me=null, me_at=null")
+        pr.set("only_me", False)
+        say("Forgot their face and every match. The two OpenCV files are still in " + folder)
+        return
+    if a.only:
+        if a.only == "on" and not os.path.exists(mine):
+            raise Stop("First show what they look like: `me --teach PHOTO --agreed`.")
+        pr.set("only_me", a.only == "on")
+        say("New stills and sheets will show only files the person seems to be in." if a.only == "on" else
+            "New stills and sheets will show every file again.")
+    if a.download:
+        download_models(folder)
+        say("Saved in " + folder)
+    if a.models:
+        pr.set("models", os.path.abspath(os.path.expanduser(a.models)))
+        folder = pr.get("models")
+    if a.teach:
+        if not a.agreed:
+            raise Stop("Ask first: this measures the person's own face on this computer to find them in their footage. "
+                       "Nothing is sent, and `me --forget` deletes it. Add --agreed once they said yes.")
+        faces = Faces(folder)
+        known = [teach(pr, faces, p) for p in a.teach]
+        old = [] if a.fresh else read_json(mine, [])
+        everyone = old + known
+        if any(max(same(v, u) for u in everyone if u is not v) < MAYBE for v in everyone if len(everyone) > 1):
+            raise Stop("These do not all look like the same person, so nothing was saved. Check them, or add --fresh "
+                       "to start over.")
+        write_json(mine, everyone)
+        os.chmod(mine, 0o600)
+        pr.db.execute("update files set me=null, me_at=null")
+        pr.db.commit()
+        say(f"Knows their face from {len(everyone)} photos or videos. Next: `me --find`.")
+    if a.find:
+        known = read_json(mine, [])
+        if not known:
+            raise Stop("First show what they look like: `me --teach PHOTO --agreed`.")
+        faces, start, done = Faces(folder), time.time(), 0
+        rows = pr.db.execute("select * from files where status<>'skipped' and me is null order by id limit ?",
+                             (a.batch,)).fetchall()
+        for kind in {r["hdr"] for r in rows if r["hdr"]}:
+            hdr_table(pr, kind)
+
+        def work(r):
+            if a.minutes and time.time() - start > a.minutes * 60:
+                return r, None
+            try:
+                if not os.path.exists(r["path"]):
+                    return r, None
+                return r, [(round(max((same(v, k) for _, v in faces.look(d, w, h) for k in known), default=0), 3), t)
+                           for t, d, w, h in face_frames(pr, r)]
+            except OSError:
+                return r, []
+
+        for r, got in each(work, rows, workers()):
+            if got is None:
+                continue
+            best = max((s for s, _ in got), default=0)
+            pr.db.execute("update files set me=?, me_at=? where id=?",
+                          (best, json.dumps([t for s, t in got if s >= MAYBE]), r["id"]))
+            pr.db.commit()  # after every file, so stopping loses nothing
+            done += 1
+            if done % 50 == 0:
+                say(f"  {done} of {len(rows)}")
+        say(f"Searched {done} files in {time.time() - start:.0f} s. Nothing was sent anywhere.")
+        left = pr.count("status<>'skipped' and me is null")
+        if left:
+            say(f"{left} files still to search. Run it again.")
+    if a.find or a.list:
+        rows = pr.db.execute("select * from files where status<>'skipped' and me>=? order by me desc", (MAYBE,)).fetchall()
+        sure = sum(r["me"] >= SURE for r in rows)
+        say(f"The person seems to be in {len(rows)} files: {sure} likely, {len(rows) - sure} less certain. "
+            "It can pick the wrong person and miss small or turned faces, so check by eye.")
+        for r in rows[:80]:
+            at = json.loads(r["me_at"])
+            say(f"  {label(r)} {'likely' if r['me'] >= SURE else 'maybe'} {r['me']:.2f}"
+                + ("" if r["kind"] == "photo" else " at " + ", ".join(clock(t) for t in at[:8]) + " s"))
+    if not any((a.only, a.download, a.models, a.teach, a.find, a.list)):
+        raise Stop("Say what to do: --download, --teach, --find, --list, --only on|off or --forget.")
 
 
 # ---------- contact sheets ----------
@@ -1075,7 +1300,7 @@ def draw_blurred(pr, path, tiles):
 
 def cmd_sheets(pr, a):
     pr.need_consent()
-    ready = pr.db.execute("select * from files where status in ('ready','clear') order by id").fetchall()
+    ready = pr.db.execute(f"select * from files where status in ('ready','clear'){only_me(pr)} order by id").fetchall()
     if any(r["kind"] == "photo" and not r["checked"] for r in ready) and not a.photos_unchecked:
         ready = [r for r in ready if r["kind"] == "video" or r["checked"]]
         say("Photos are held back until the person has used the `check` page, because photos often include "
@@ -2077,7 +2302,9 @@ def cmd_doctor(pr, a):
     if b"libx264" not in enc:
         raise Stop("This ffmpeg cannot write H.264 (no libx264). Install the full build.")
     say(f"python: {sys.version.split()[0]}\nHEIC photos: {'yes' if heic_tool() else 'no (will be left out)'}\n"
-        f"private scenes spotted on this computer: {'yes' if can_name_scenes() else 'no (Mac only)'}\nReady.")
+        f"private scenes spotted on this computer: {'yes' if can_name_scenes() else 'no (Mac only)'}\n"
+        f"finding clips the person is in (optional): "
+        f"{'yes' if importlib.util.find_spec('cv2') else 'needs OpenCV, see `me`'}\nReady.")
 
 
 def main():
@@ -2122,6 +2349,18 @@ def main():
     s = add("check", cmd_check, "a local page where the person hides private files before the AI sees anything")
     s.add_argument("--port", type=int, default=0)
     s.add_argument("--open", action="store_true", help="open the browser")
+    s = add("me", cmd_me, "optional: find the clips the person is in, on this computer")
+    s.add_argument("--download", action="store_true", help="fetch the two OpenCV files this needs (39 MB)")
+    s.add_argument("--models", metavar="FOLDER", help="use OpenCV files that are already in this folder")
+    s.add_argument("--teach", nargs="+", metavar="FILE", help="photos or videos where the person is alone")
+    s.add_argument("--agreed", action="store_true", help="the person said yes to measuring their face")
+    s.add_argument("--fresh", action="store_true", help="with --teach: forget earlier photos first")
+    s.add_argument("--find", action="store_true", help="search the footage")
+    s.add_argument("--batch", type=int, default=500, help="files per run (default 500)")
+    s.add_argument("--minutes", type=float, default=0, help="stop starting new files after this long")
+    s.add_argument("--list", action="store_true", help="show the matches again")
+    s.add_argument("--only", choices=("on", "off"), help="show only those files in new stills and sheets")
+    s.add_argument("--forget", action="store_true", help="delete the face and all matches")
     s = add("sheets", cmd_sheets, "put the stills on contact sheets for the AI")
     s.add_argument("--photos-unchecked", action="store_true")
     s = add("screen", cmd_screen, "clear the blurred sheets: name the files that look private")
