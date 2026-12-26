@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pick your B-roll</title>
+<style>
+:root{color-scheme:dark;--bg:#111412;--panel:#1c211e;--ink:#f3f5f1;--dim:#a8b0a9;--line:#39413b;--keep:#8fe3a4}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:auto 1fr auto;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+header,footer{display:flex;gap:12px;align-items:center;padding:14px 20px}
+header{justify-content:space-between;color:var(--dim)}
+h1{font-size:17px;margin:0;color:var(--ink)}
+main{min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(240px,1fr);gap:28px;padding:0 20px;max-width:1240px;width:100%;margin:auto;height:100%}
+#stage{min-height:0;display:flex;align-items:center;justify-content:center}
+video,img{max-width:100%;max-height:100%;border-radius:10px;background:#000;display:block}
+#about{align-self:center}
+h2{font-size:26px;line-height:1.2;margin:0 0 14px;text-wrap:balance}
+#about p{margin:0 0 8px}.dim{color:var(--dim)}
+footer{justify-content:center}
+button{font:600 17px system-ui,sans-serif;min-height:52px;padding:0 24px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.main{background:var(--keep);border-color:var(--keep);color:#0b1a0f}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#error{background:#5b1f1b;padding:10px 20px;text-align:center}
+#end{grid-column:1/-1;align-self:center;text-align:center}
+#why{border:0;padding:0;margin:0 auto 20px;max-width:560px}
+#why legend{padding:0;margin:0 auto 12px}
+#why div{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:12px}
+#why button{min-height:44px;padding:0 16px;font-size:16px;font-weight:500}
+#why button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+#note{width:100%;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+[hidden]{display:none!important}
+@media(max-width:720px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto;gap:12px}h2{font-size:20px;margin-bottom:6px}footer button{flex:1;padding:0 8px}}
+</style>
+</head>
+<body>
+<header><h1>Keep this clip?</h1><span id="count" role="status"></span></header>
+<main>
+  <div id="stage"></div>
+  <div id="about"><h2 id="what"></h2><p id="good"></p><p id="more" class="dim"></p></div>
+  <div id="end" hidden><h2 id="total"></h2>
+    <fieldset id="why" hidden><legend>What was wrong with these? You can skip this.</legend><div id="reasons"></div>
+      <input id="note" maxlength="500" aria-label="Something else" placeholder="Something else"></fieldset>
+    <p id="hint" class="dim">Click Finish, then go back to your AI agent.</p><p><button class="main" id="finish">Finish</button></p></div>
+</main>
+<footer>
+  <div id="error" role="alert" hidden></div>
+  <button id="no">← No</button><button id="undo">↑ Undo</button><button id="yes" class="main">Keep →</button>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const base = location.pathname;
+// Tells the picker someone is still answering, so it does not close by itself.
+let told = 0;
+const awake = () => { if (Date.now() - told > 20000) { told = Date.now(); fetch(base + 'state').catch(() => {}); } };
+$('why').addEventListener('input', awake);
+$('why').addEventListener('click', awake);
+let clips = [], choices = {}, round = [], current = null, busy = false;
+const why = new Set();
+for (const text of ["I'm not in them", 'Too far away', 'Nothing happens', 'Too much alike', 'Not my topic', 'Starts or ends at the wrong moment', 'Looks bad']) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = text; b.setAttribute('aria-pressed', 'false');
+  b.onclick = () => { why.has(text) ? why.delete(text) : why.add(text); b.setAttribute('aria-pressed', why.has(text)); };
+  $('reasons').append(b);
+}
+
+const send = (path, body) => fetch(base + path, {method: 'POST', body: JSON.stringify(body)})
+  .then(r => { if (!r.ok) throw Error(r.status); return r.json(); });
+const lastChosen = () => clips.filter(c => choices[c.id]).sort((a, b) => choices[a.id].at < choices[b.id].at ? 1 : -1)[0];
+
+function media(clip) {
+  const el = document.createElement(clip.photo ? 'img' : 'video');
+  if (clip.photo) el.alt = clip.what;
+  else Object.assign(el, {muted: true, loop: true, autoplay: true, playsInline: true});
+  el.src = base + 'clip/' + clip.id;
+  return el;
+}
+
+function show() {
+  current = clips.find(c => !choices[c.id]) || null;
+  const done = clips.filter(c => choices[c.id]).length;
+  $('stage').hidden = $('about').hidden = !current;
+  $('end').hidden = !!current;
+  $('yes').disabled = $('no').disabled = !current;
+  $('undo').disabled = !done;
+  $('stage').replaceChildren();
+  if (!current) {
+    $('count').textContent = `${done} of ${clips.length} done`;
+    $('total').textContent = `You kept ${clips.filter(c => choices[c.id].keep).length} of ${clips.length}`;
+    // Only ask when a whole round was turned down.
+    $('why').hidden = round.length < 3 || round.some(id => !choices[id] || choices[id].keep);
+    return;
+  }
+  $('count').textContent = `${done + 1} of ${clips.length}`;
+  $('stage').append(media(current));
+  $('what').textContent = current.what;
+  $('good').textContent = 'Good for: ' + current.good_for.join(', ');
+  $('more').textContent = [current.library, current.bucket, current.emotion, ...current.feelings, current.date, current.text && 'Has words on it', current.like && 'Maybe a repeat, ' + current.like, current.file].filter(Boolean).join(' · ');
+}
+
+// The next clip only appears once this choice is saved to the file.
+async function choose(clip, keep) {
+  if (busy || !clip) return;
+  busy = true;
+  try {
+    const saved = await send('choose', {id: clip.id, keep});
+    if (keep === null) {
+      delete choices[clip.id];
+      clips = [clip, ...clips.filter(c => c !== clip)];
+    } else choices[clip.id] = {keep, at: saved.at};
+    $('error').hidden = true;
+    show();
+  } catch (e) {
+    $('error').textContent = 'Not saved. The picker has stopped: ask your agent to start it again. Earlier choices are safe.';
+    $('error').hidden = false;
+  }
+  busy = false;
+}
+
+$('yes').onclick = () => choose(current, true);
+$('no').onclick = () => choose(current, false);
+$('undo').onclick = () => choose(lastChosen(), null);
+$('finish').onclick = async () => {
+  try {
+    await send('finish', $('why').hidden ? {} : {why: [...why], note: $('note').value});
+    $('why').hidden = true;
+    $('total').textContent = 'Saved. You can close this tab.';
+    $('finish').hidden = $('hint').hidden = true;
+    $('undo').disabled = true;
+    current = null; busy = true;
+  } catch (e) { $('total').textContent = 'Your choices are saved, but the picker had already stopped.'; }
+};
+addEventListener('keydown', e => {
+  if (e.target === $('note')) return;
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  const act = {ArrowRight: () => choose(current, true), ArrowLeft: () => choose(current, false),
+    ArrowUp: () => choose(lastChosen(), null)}[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+
+fetch(base + 'state').then(r => r.json()).then(d => { clips = d.clips; choices = d.choices; round = d.round; show(); })
+  .catch(() => { $('count').textContent = 'The clips did not load. Reload this page.'; });
+</script>
+</body>
+</html>
