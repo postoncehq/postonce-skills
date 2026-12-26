@@ -407,10 +407,10 @@ def cmd_used(pr, a):
 
 def date_block(row, rules):
     """Why the date rules leave this file out, or None. Unknown dates stay out when rules are on."""
-    if not any(rules.values()):
+    if not (rules["after"] or rules["before"] or rules["skip"]):
         return None
     d = row["date"]
-    if not d or row["date_from"] == "file":
+    if not d or (row["date_from"] == "file" and not rules.get("file_dates")):
         return "no reliable date"
     if (rules["after"] and d < rules["after"]) or (rules["before"] and d > rules["before"]):
         return "outside dates"
@@ -440,6 +440,8 @@ def update_rules(pr, a):
     for span in a.exclude_dates or []:
         ends = span.split("..")
         rules["skip"].append([parse_day(ends[0]), parse_day(ends[-1])])
+    if a.file_dates:
+        rules["file_dates"] = True
     pr.set("dates", rules)
     return pats, rules
 
@@ -2227,7 +2229,8 @@ def show_status(pr):
         ("held back for the person", pr.count("status='held'")),
         ("on sheets", pr.count("status='sheet'")), ("left out", pr.count("status='skipped'")))))
     for r in pr.db.execute("select reason, count(*) n from files where status='skipped' group by reason order by n desc"):
-        say(f"  left out: {r['n']} {r['reason']}")
+        tip = " (`scan --file-dates` goes by the date on the file)" if r["reason"] == "no reliable date" else ""
+        say(f"  left out: {r['n']} {r['reason']}{tip}")
 
 
 def show_estimate(pr, every=2.0, most=0):
@@ -2323,6 +2326,8 @@ def main():
         s.add_argument("--after", metavar="YYYY-MM-DD", help="only files from this day on")
         s.add_argument("--before", metavar="YYYY-MM-DD", help="only files up to this day")
         s.add_argument("--exclude-dates", action="append", metavar="FROM..TO", help="leave out a day or a range")
+        s.add_argument("--file-dates", action="store_true",
+                       help="with a date rule: also trust the date on the file itself, when nothing better is known")
 
     add("doctor", cmd_doctor, "check that ffmpeg works")
     s = add("scan", cmd_scan, "list the videos in a folder and estimate the work")

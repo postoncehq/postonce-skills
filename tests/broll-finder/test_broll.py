@@ -183,6 +183,16 @@ class Sorting(Base):
         for day, why in (("2024-03-14", "excluded"), ("2024-03-15", "excluded"), ("2024-03-16", None)):
             self.assertEqual(broll.date_block(row, {"after": None, "before": None, "skip": [[day, day]]}), why)
 
+    def test_file_dates(self):
+        import broll
+        row = dict(date="2018-05-01", date_from="file", rel="Snapchat-123.jpg")
+        rules = {"after": None, "before": "2018-12-31", "skip": []}
+        self.assertEqual(broll.date_block(row, rules), "no reliable date")
+        self.assertIsNone(broll.date_block(row, {**rules, "file_dates": True}))
+        self.assertEqual(broll.date_block(row, {**rules, "before": "2017-12-31", "file_dates": True}), "outside dates")
+        self.assertIsNone(broll.date_block(row, {"after": None, "before": None, "skip": [], "file_dates": True}))
+        self.assertIn("--file-dates", self.b("scan", self.src, "--before", "2018-12-31"))
+
     def test_own_library_is_not_scanned(self):
         inside = os.path.join(self.src, "x")
         subprocess.run([sys.executable, "-B", SCRIPT, "--home", inside, "status"], check=True, capture_output=True)

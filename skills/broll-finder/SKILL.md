@@ -53,7 +53,7 @@ broll scan "/path/to/folder" --exclude Family --exclude whatsapp --exclude-dates
 ```
 
 - `--exclude` takes a folder name, a file pattern such as `'*.avi'`, or an app. Apps it knows: whatsapp, snapchat, telegram, messenger, instagram, tiktok, signal, viber, facebook. An app's files can only be recognised by their name or folder, so say that.
-- `--after` and `--before` limit the dates. With any date rule on, files without a reliable date are left out.
+- `--after` and `--before` limit the dates. With any date rule on, files without a reliable date are left out. Chat apps often save pictures that way, so if the scan reports many, check where they are and add `--file-dates` to go by the date on the file. That date can be wrong when files were copied. If the user is leaving out private days, ask before adding it.
 - Videos come first. Add `--photos` when the user wants photos as proof, or for moments no video shows. Add `--screens` to include screenshots and screen recordings, for proof clips.
 - **Compare the counts** the scan prints with what the phone or app says it holds. Copied phone folders and photo lists are often incomplete, and files still in the cloud are left out. Tell the user if a lot is missing.
 - Rules are remembered. Add more at any time with `broll exclude`.
