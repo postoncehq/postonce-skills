@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "postonce",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest from your AI agent, with a native post for each platform, through each platform's official API. Also finds and labels B-roll in your own footage, on your computer.",
   "author": {
     "name": "PostOnce",
