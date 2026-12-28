@@ -78,7 +78,19 @@ Then offer the private check: `broll check --open` shows the user up to 4 stills
 
 `check` and `pick` keep running until the user clicks Finish, so start them in the background. If your sandbox blocks a local web page, give the user the command to run in their own terminal.
 
-On a Mac, bedrooms, bathrooms, pools, swimwear, bank cards and people in the dark are recognised on the computer and **held back**. They may be harmless, such as a holiday, a party or a blue gym mat taken for a pool, so tell the user how many there are. `broll check --held --open` shows the user only those, with the weakest guesses first: they start hidden, and one click shows one to you. If the user asked for one exact file and it was held, say so and use `broll restore` once they agree. This misses things too, and doesn't exist on Windows or Linux.
+On a Mac, bedrooms, bathrooms, pools, swimwear, bank cards and people in the dark are recognised on the computer and **held back**. They may be harmless, such as a holiday, a party or a blue gym mat taken for a pool, so tell the user how many there are. `broll check --held --open` shows the user only those, with the weakest guesses first: they start hidden, and one click shows one to you. If the user asked for one exact file and it was held, say so and use `broll restore` once they agree. This misses things too. On Windows and Linux it works only after the download below.
+
+### Private scenes on Windows and Linux
+
+Windows and Linux have no built-in check like the Mac's, so **offer this before the first `stills`**. It runs on this computer and sends nothing. It needs ONNX Runtime (`pip install onnxruntime`) and one file, Google's SigLIP 2 (95 MB). Ask before installing or downloading either.
+
+```
+broll scenes --download
+```
+
+From then on `stills` holds back likely bank cards, ID papers, beds, bathrooms, swimwear, pools, underwear and people in the dark, in photos and videos. `broll scenes --off` stops it. A Mac can add it too: it finds more bank cards and underwear than the Mac's own check, but holds back more harmless files.
+
+If the user says no, carry on, and take extra care with the blurred sheets: on these computers nothing else has looked at the videos. The check misses things as well, so never skip the blurred sheets or the `check` page because it is on.
 
 ### Optional: only clips with the user in them
 

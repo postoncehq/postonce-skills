@@ -7,6 +7,7 @@ one folder, ~/broll-finder unless you pass --home.
 Run `broll.py --help` for the commands and `broll.py COMMAND --help` for options.
 """
 import argparse
+import base64
 import contextlib
 import csv
 import datetime as dt
@@ -809,9 +810,10 @@ def cmd_turn(pr, a):
     say(f"{len(a.id)} files will be shown, previewed and cut turned {a.by} degrees clockwise.")
 
 
-def grab(pr, r, t, cell, src=None, orient=1, large=None, by=None):
+def grab(pr, r, t, cell, src=None, orient=1, large=None, by=None, small=None):
     """One still as raw pixels, plus 17 x 8 numbers used to spot blur, darkness and copies.
-    With large, also writes a bigger picture there for the scene check, which misses too much in tiny ones."""
+    With large, also writes a bigger picture there for the scene check, which misses too much in tiny ones.
+    With small, also writes a raw square one there for the downloaded scene check."""
     w, h = cell
     turn = TURN.get(orient, "") if by is None else QUARTER.get(by, "")
     seek = [] if r["kind"] == "photo" else ["-ss", f"{t:.3f}"]
@@ -819,14 +821,16 @@ def grab(pr, r, t, cell, src=None, orient=1, large=None, by=None):
     flags = ["-noautorotate"] if r["kind"] == "photo" else []
     edge = "0 -1 0 -1 4 -1 0 -1 0"
     graph = (f"[0:v:0]{turn + ',' if turn else ''}scale=iw*sar:ih,setsar=1,"
-             f"{colour(pr, r, '480:480:force_original_aspect_ratio=decrease')}format=gbrp,split={4 if large else 3}[a][b][c]"
-             f"{'[d];[d]format=bgr24[large];' if large else ';'}"
+             f"{colour(pr, r, '480:480:force_original_aspect_ratio=decrease')}format=gbrp,split={3 + bool(large) + bool(small)}[a][b][c]"
+             f"{'[d]' if large else ''}{'[e]' if small else ''};{'[d]format=bgr24[large];' if large else ''}"
+             f"{f'[e]scale={SCENE_SIDE}:{SCENE_SIDE}:flags=bicubic,format=rgb24[small];' if small else ''}"
              f"[a]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=rgb24[pic];"
              f"[b]convolution='{edge}:{edge}:{edge}',scale=8:8:flags=area[edges];"
              f"[c]scale=9:8:flags=area[tiny];[edges][tiny]hstack,pad={w}:8,format=rgb24[nums];"
              "[pic][nums]vstack[out]")
     out, err = decode(r, ["-threads", "2", *flags, *seek, "-i", src or r["path"]],
                       ["-filter_complex", graph, *(["-map", "[large]", "-frames:v", "1", large] if large else []),
+                       *(["-map", "[small]", "-frames:v", "1", "-f", "rawvideo", small] if small else []),
                        "-map", "[out]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], pr.home)
     size = w * h * 3
     if err or len(out) != size + w * 24:
@@ -838,7 +842,7 @@ def grab(pr, r, t, cell, src=None, orient=1, large=None, by=None):
     for row in tiny:
         for x in range(8):
             bits = bits * 2 + (row[x] > row[x + 1] + .5)
-    return dict(t=t, large=large, pic=pic, sharp=max(max(row[:8]) for row in grey), light=sum(map(sum, tiny)) / 72, bright=max(map(max, tiny)),
+    return dict(t=t, large=large, small=small, pic=pic, sharp=max(max(row[:8]) for row in grey), light=sum(map(sum, tiny)) / 72, bright=max(map(max, tiny)),
                 hash=bits)
 
 
@@ -876,6 +880,94 @@ def can_name_scenes():
     return sys.platform == "darwin" and bool(shutil.which("osascript"))
 
 
+# The optional check for every computer: the picture half of Google's SigLIP 2, plus our own small scorer in
+# scenes.json. The checksum makes sure nothing else is ever loaded.
+SCENE_FILE = {"siglip2_vision_int8.onnx": (
+    "onnx/vision_model_int8.onnx", 94553333, "0dd31785a2713f1113ef2272472165c69d580473dae38d7b47568ac587795e70")}
+SCENE_SOURCE = ("https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/"
+                "dedd1e35000301332db9d8d769b3c0f9d5af72ad/")
+SCENE_SIDE = 224  # the model looks at pictures of this size
+
+
+class Scenes:
+    """Scores one picture for each kind of private scene. Everything stays on this computer."""
+
+    def __init__(self, folder):
+        try:
+            import numpy
+            import onnxruntime
+        except ImportError:
+            raise Stop("The private-scene check needs ONNX Runtime. Ask the person, then run:\n"
+                       f"  {sys.executable} -m pip install onnxruntime\nOr turn the check off: `scenes --off`.")
+        if not models_ready(folder, SCENE_FILE):
+            raise Stop("The private-scene check needs its file (95 MB). Ask the person, then run `scenes --download`, "
+                       "or turn the check off: `scenes --off`.")
+        self.np = numpy
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenes.json"), encoding="utf-8") as f:
+            made = json.load(f)
+        self.names, self.limits = list(made["scenes"]), [x["limit"] for x in made["scenes"].values()]
+        rows = [numpy.frombuffer(base64.b64decode(x["numbers"]), "<f2") for x in made["scenes"].values()]
+        self.weights = numpy.stack(rows).astype(numpy.float32)
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = 2  # several files are checked at once
+        options.log_severity_level = 3
+        # Older Intel and AMD chips can overflow on this kind of model; this makes them use the exact way.
+        options.add_session_config_entry("session.x64quantprecision", "1")
+        self.model = onnxruntime.InferenceSession(
+            os.path.join(folder, next(iter(SCENE_FILE))), options, providers=["CPUExecutionProvider"])
+
+    def scores(self, path):
+        """{scene: 0 to 1} for a raw picture of SCENE_SIDE x SCENE_SIDE."""
+        np = self.np
+        x = np.fromfile(path, np.uint8).reshape(SCENE_SIDE, SCENE_SIDE, 3).astype(np.float32) / 127.5 - 1
+        v = self.model.run(["pooler_output"], {"pixel_values": x.transpose(2, 0, 1)[None]})[0][0]
+        v = np.append(v / np.linalg.norm(v), 1)
+        return dict(zip(self.names, (1 / (1 + np.exp(-(self.weights @ v)))).tolist()))
+
+    def reason(self, frames):
+        """Why these stills should be held back for the person, or None."""
+        for g in frames:
+            try:
+                got = self.scores(g["small"])
+            except Exception:  # whatever went wrong, the person looks first
+                return "not checked for private scenes"
+            over = {n: got[n] - most for n, most in zip(self.names, self.limits) if got[n] >= most}
+            dark = over.pop("people", None) is not None and g["light"] < 60
+            if over:
+                return "maybe private: " + max(over, key=over.get)
+            if dark:
+                return "maybe private: people in the dark"
+        return None
+
+
+def scene_model(pr):
+    """The optional check, if the person turned it on."""
+    return Scenes(pr.get("scenes")) if pr.get("scenes") else None
+
+
+def cmd_scenes(pr, a):
+    """The optional check for private scenes. It works on every computer and sends nothing."""
+    if a.off:
+        pr.set("scenes", None)
+        say("The downloaded private-scene check is off." + (
+            " This Mac's own check still runs." if can_name_scenes() else ""))
+        return
+    folder = os.path.abspath(os.path.expanduser(a.models)) if a.models else pr.get("scenes") or pr.path("models")
+    if a.download and not models_ready(folder, SCENE_FILE):
+        download_models(folder, SCENE_FILE, SCENE_SOURCE, "SigLIP 2 on Hugging Face")
+    if a.download or a.models:
+        Scenes(folder)  # say now if something is missing, not halfway through the stills
+        pr.set("scenes", folder)
+    if not pr.get("scenes"):
+        say("The downloaded private-scene check is off. `scenes --download` turns it on (95 MB).")
+        return
+    say("The private-scene check is on. It runs on this computer and sends nothing.")
+    before = pr.count("status in ('ready','blur') and checked=0")
+    if before:
+        say(f"{before} files already have stills from before, and are not checked again. Look at them on the blurred "
+            "sheets as usual, or start with a new --home to check everything.")
+
+
 def scene_check(frames):
     """On a Mac, name the scenes on this computer before any AI sees them. Returns a reason to hold, or None."""
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenes.js")
@@ -890,18 +982,21 @@ def scene_check(frames):
     return None
 
 
-def make_stills(pr, r, every, most):
+def make_stills(pr, r, every, most, scenes=None):
     """Returns (frames worth showing, all hashes, reason to skip, reason to hold back)."""
     with tempfile.TemporaryDirectory() as tmp:
-        cell, name = CELLS[shape(r)], can_name_scenes() and r["reason"] != "restored"
+        cell, look = CELLS[shape(r)], r["reason"] != "restored"
+        name, scenes = can_name_scenes() and look, scenes if look else None
         large = lambda i: os.path.join(tmp, f"{i}.bmp") if name else None
+        small = lambda i: os.path.join(tmp, f"{i}.raw") if scenes else None
         if r["kind"] == "photo":
             src, orient = photo_input(r, tmp)
-            got = [grab(pr, r, 0, cell, src, orient, large(0))]
+            got = [grab(pr, r, 0, cell, src, orient, large(0), small=small(0))]
         else:
-            got = [grab(pr, r, t, cell, large=large(i)) for i, t in enumerate(sample_times(r["duration"], every, most))]
+            got = [grab(pr, r, t, cell, large=large(i), small=small(i)) for i, t in enumerate(sample_times(r["duration"], every, most))]
         show, hashes, why = choose_stills(r, [g for g in got if g])
-        return show, hashes, why, scene_check(show) if name and not why else None
+        hold = None if why else (name and scene_check(show)) or (scenes and scenes.reason(show)) or None
+        return show, hashes, why, hold
 
 
 def choose_stills(r, got):
@@ -953,6 +1048,9 @@ def cmd_stills(pr, a):
                          (a.batch,)).fetchall()
     for kind in {r["hdr"] for r in rows if r["hdr"]}:
         hdr_table(pr, kind)
+    scenes = scene_model(pr) if rows else None
+    if rows and not scenes and not can_name_scenes():
+        say("This computer has no check for private scenes yet. `scenes --download` adds one (95 MB); ask first.")
     start, done, frames = time.time(), 0, 0
 
     def work(r):
@@ -961,7 +1059,7 @@ def cmd_stills(pr, a):
         try:
             if not os.path.exists(r["path"]):
                 return r, ([], [], "missing", None)
-            return r, make_stills(pr, r, a.every, a.max_per_video)
+            return r, make_stills(pr, r, a.every, a.max_per_video, scenes)
         except OSError:
             return r, ([], [], "unreadable", None)
 
@@ -1005,17 +1103,17 @@ def cmd_stills(pr, a):
 
 # Two small models from OpenCV's own collection. The checksums make sure nothing else is ever loaded.
 FACE_FILES = {
-    "face_detection_yunet_2023mar.onnx": ("face_detection_yunet", 232589,
+    "face_detection_yunet_2023mar.onnx": ("face_detection_yunet/face_detection_yunet_2023mar.onnx", 232589,
                                           "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
-    "face_recognition_sface_2021dec.onnx": ("face_recognition_sface", 38696353,
+    "face_recognition_sface_2021dec.onnx": ("face_recognition_sface/face_recognition_sface_2021dec.onnx", 38696353,
                                             "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
 }
 FACE_SOURCE = "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/"
 MAYBE, SURE = .363, .45  # .363 is the limit OpenCV gives for "the same person"; video needs a little more
 
 
-def models_ready(folder):
-    for name, (_, size, digest) in FACE_FILES.items():
+def models_ready(folder, files=FACE_FILES):
+    for name, (_, size, digest) in files.items():
         p = os.path.join(folder, name)
         if not os.path.exists(p) or os.path.getsize(p) != size:
             return False
@@ -1025,12 +1123,12 @@ def models_ready(folder):
     return True
 
 
-def download_models(folder):
+def download_models(folder, files=FACE_FILES, source=FACE_SOURCE, whose="OpenCV on GitHub"):
     os.makedirs(folder, exist_ok=True)
-    for name, (part, size, digest) in FACE_FILES.items():
-        say(f"Downloading {name} ({size / 1e6:.1f} MB) from OpenCV on GitHub...")
+    for name, (part, size, digest) in files.items():
+        say(f"Downloading {name} ({size / 1e6:.1f} MB) from {whose}...")
         try:
-            with urllib.request.urlopen(f"{FACE_SOURCE}{part}/{name}", timeout=60) as r:
+            with urllib.request.urlopen(source + part, timeout=60) as r:
                 data = r.read(size + 1)
         except OSError as e:
             raise Stop(f"The download failed: {e}")
@@ -2439,7 +2537,7 @@ def cmd_doctor(pr, a):
     if b"libx264" not in enc:
         raise Stop("This ffmpeg cannot write H.264 (no libx264). Install the full build.")
     say(f"python: {sys.version.split()[0]}\nHEIC photos: {'yes' if heic_tool() else 'no (will be left out)'}\n"
-        f"private scenes spotted on this computer: {'yes' if can_name_scenes() else 'no (Mac only)'}\n"
+        f"private scenes spotted on this computer: {'yes' if can_name_scenes() or pr.get('scenes') else 'not yet, see `scenes`'}\n"
         f"finding clips the person is in (optional): "
         f"{'yes' if importlib.util.find_spec('cv2') else 'needs OpenCV, see `me`'}\nReady.")
 
@@ -2485,6 +2583,10 @@ def main():
     s.add_argument("--minutes", type=float, default=0, help="stop starting new files after this long")
     s.add_argument("--every", type=float, default=2, help="seconds between stills (default 2)")
     s.add_argument("--max-per-video", type=int, default=0, help="fewer stills for long videos (default: no limit)")
+    s = add("scenes", cmd_scenes, "optional check that holds back private scenes, on any computer")
+    s.add_argument("--download", action="store_true", help="fetch the SigLIP 2 file this needs (95 MB) and turn it on")
+    s.add_argument("--models", metavar="FOLDER", help="use the file from another folder")
+    s.add_argument("--off", action="store_true", help="stop using it")
     s = add("check", cmd_check, "a local page where the person hides private files before the AI sees anything")
     s.add_argument("--port", type=int, default=0)
     s.add_argument("--held", action="store_true", help="only the files that were held back, likely mistakes first")

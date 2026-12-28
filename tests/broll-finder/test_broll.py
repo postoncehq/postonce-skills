@@ -388,6 +388,65 @@ class Private(Base):
             self.assertIn("not checked", broll.scene_check([dict(large=still + ".gone", light=130)]))
 
 
+    def scene_box(self, scores):
+        """The downloaded check with a stand-in for the model, so the test needs no download."""
+        import broll
+        box = broll.Scenes.__new__(broll.Scenes)
+        box.names, box.limits, seen = ["bank card", "bed", "people"], [.5, .4, .5], []
+
+        def look(path):
+            seen.append(os.path.getsize(path))
+            return dict(zip(box.names, scores))
+        box.scores = look
+        return box, seen
+
+    def test_downloaded_scene_check(self):
+        import broll
+        still = os.path.join(self.home, "still.raw")
+        with open(still, "wb") as fh:
+            fh.write(bytes(224 * 224 * 3))
+        frame = lambda light: [dict(small=still, light=light)]
+        self.assertIsNone(self.scene_box([.1, .1, .9])[0].reason(frame(120)))
+        self.assertEqual(self.scene_box([.6, .45, .9])[0].reason(frame(120)), "maybe private: bank card")
+        self.assertEqual(self.scene_box([.1, .1, .9])[0].reason(frame(30)), "maybe private: people in the dark")
+        box, _ = self.scene_box([.1, .1, .1])  # one bad still among good ones holds the file back
+        self.assertIn("not checked", box.reason(frame(120) + [dict(small=still + ".gone", light=120)]))
+
+    def test_downloaded_scene_check_in_stills(self):
+        import broll
+        self.b("scan", self.src)
+        pr = broll.Project(self.home)
+        videos = pr.db.execute("select * from files where status='new' and kind='video' limit 2").fetchall()
+        box, seen = self.scene_box([.1, .9, .1])
+        for r in videos:
+            show, _, why, hold = broll.make_stills(pr, r, 2, 4, box)
+            if not why:
+                self.assertTrue((hold or "").startswith("maybe private"))
+        self.assertEqual(set(seen), {224 * 224 * 3})  # every still arrives in the size the model needs
+
+    def test_scenes_needs_its_file(self):
+        import broll
+        pr = broll.Project(self.home)
+        self.assertIsNone(broll.scene_model(pr))
+        with open(os.path.join(self.home, "siglip2_vision_int8.onnx"), "wb") as fh:
+            fh.write(b"not the model")
+        pr.set("scenes", self.home)
+        pr.db.commit()
+        with self.assertRaises(broll.Stop):  # turned on but broken: stop, never carry on unchecked
+            broll.scene_model(pr)
+        self.assertIn("is off", self.b("scenes", "--off"))
+        self.assertIsNone(broll.scene_model(broll.Project(self.home)))
+
+    def test_scene_numbers(self):
+        import base64
+        with open(os.path.join(os.path.dirname(SCRIPT), "scenes.json"), encoding="utf-8") as fh:
+            made = json.load(fh)["scenes"]
+        self.assertIn("people", made)
+        for x in made.values():
+            self.assertEqual(len(base64.b64decode(x["numbers"])), 769 * 2)
+            self.assertTrue(0 < x["limit"] < 1)
+
+
 class FakeFaces:
     """Stands in for OpenCV: the average colour of the picture is the person."""
     def __init__(self, folder):
