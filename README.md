@@ -56,6 +56,7 @@ Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook 
 | [`analyze-my-posts`](skills/analyze-my-posts/SKILL.md) | Finds which of your posts beat or missed your usual views, then discovers the hooks and formats behind them from your own posts, watching the videos when your agent can. |
 | [`viral-formats`](skills/viral-formats/SKILL.md) | Picks and scripts a video format from 49 formats ranked by how consistently they go viral, each with a real example. |
 | [`broll-finder`](skills/broll-finder/SKILL.md) | Turns your camera roll into a library your AI can edit from. Finds B-roll in your own videos, or labels the clips you already have, by subject, feeling (happy, sad, inspired, achievement and more) and the script lines each one suits. Runs on your computer with ffmpeg and Python, no PostOnce account needed. |
+| [`trial-reel-variations`](skills/trial-reel-variations/SKILL.md) | Turns one video into several really different versions for Instagram trial reels, from footage you already have. Swaps in unused takes and B-roll, gives each version its own hook and caption, measures how much footage repeats, then spaces them out as trial reels and learns from your results. Making the videos runs on your computer with ffmpeg and Python. |
 | [`postonce`](skills/postonce/SKILL.md) | The publishing workflow: pick accounts, upload media, schedule, set up automatic crossposting, confirm delivery and recover without duplicate posts. |
 
 ### Turn your camera roll into a library your AI can edit from
@@ -72,6 +73,19 @@ You:    Label the B-roll folder I already have.
 ```
 
 It needs an agent that runs on your computer (Claude Code, Codex or Cursor), Python 3.9+ and [ffmpeg](https://ffmpeg.org/download.html). Your originals are never changed. Small stills go to the AI model you use, so your agent asks first, looks at blurred stills before clear ones, and you choose what to leave out. A check on your own computer holds back likely private scenes, such as beds and bank cards, until you've looked: built in on a Mac, and a free 95 MB download on Windows and Linux. No filter is perfect, so leave out folders you know are private; full videos stay on your computer.
+
+### Turn one video into several trial reels
+
+```
+You:    Make trial reel variations of this reel. The raw take is in ~/Videos/launch.
+Agent:  Used the trial-reel-variations skill. It finds the lines you said more
+        than once, plans 3 versions with a different opening, takes, B-roll,
+        look and caption, and tells you how much footage each one repeats.
+        You approve the plan, watch the videos, and pick the times.
+You:    My trial reel says it looks like something I've shared before.
+```
+
+Instagram may limit a trial reel that looks like something you already shared, and it doesn't publish how it decides. So the skill measures reused footage and never promises that a version won't be flagged. It needs an agent that runs on your computer, Python 3.9+, [ffmpeg](https://ffmpeg.org/download.html) and Pillow. Your originals are never changed, and nothing is posted without your yes.
 
 ## Setup (about a minute)
 
