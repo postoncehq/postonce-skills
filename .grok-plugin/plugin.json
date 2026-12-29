@@ -1,6 +1,6 @@
 {
   "name": "postonce",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Crosspost and autopost one video or image to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest from Grok, with a native caption for each, through each platform's official API. Also finds and labels B-roll in your own footage and turns one video into different trial reel versions, on your computer.",
   "author": {
     "name": "PostOnce",
