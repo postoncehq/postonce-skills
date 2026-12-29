@@ -113,7 +113,7 @@ Before you show anything:
 - **Look at `openings.jpg`,** one row per video. If two rows look alike, change one.
 - Look at a frame every 2 seconds, and one on each side of every cut. Is text over a face? Do any real-world words read backwards? Does each cover fit its line?
 - Transcribe the finished video and compare it with the plan. A missing or half word means a cut is wrong.
-- Keep text away from the top 12%, the bottom 20% and the right edge, where Instagram puts its buttons.
+- Keep text away from the top 12%, the bottom 20% and the right edge, where Instagram puts its buttons. On a close-up, captions at the default height can land on the mouth or chin: set `captions.y` to about 0.72.
 
 You can't judge the sound by ear, so ask the user to watch each version once with the sound on. Give them the files with one line each: what is new, and how much repeats.
 
