@@ -1,0 +1,33 @@
+name: Plugin version
+
+# Claude Code and Codex only offer an update when the plugin version goes up,
+# so raise it whenever a skill changes and nobody did it by hand.
+on:
+  push:
+    branches: [main]
+    paths: ["skills/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: plugin-version
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(python3 .github/scripts/bump_version.py "$BEFORE")
+          [ -n "$version" ] || exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -am "chore(plugin): $version"
+          git pull --quiet --rebase origin main
+          git push --quiet origin HEAD:main
