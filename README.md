@@ -1,8 +1,10 @@
-<p align="center"><img src=".github/cover.png" alt="PostOnce skills and MCP server for Claude, ChatGPT, Cursor and Codex: write, crosspost and schedule to 9 social platforms" width="100%"></p>
+<p align="center"><img src=".github/cover.png" alt="PostOnce Social Media Skills and MCP server for Claude, ChatGPT, Cursor and Codex: write, crosspost and schedule to 9 social platforms" width="100%"></p>
 
-# PostOnce Skills
+# PostOnce Social Media Skills
 
-Crosspost and autopost from your AI agent. The official [PostOnce](https://postonce.to?utm_source=github&utm_campaign=skills) skills and MCP server for Claude, ChatGPT, Cursor and Codex: your agent writes a native post for each platform and crossposts it to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest in one request, sets up autopost workflows so every new post on one account goes out to your others, and plans and schedules weeks of content, all through each platform's official API. There's no scraping, no browser automation and no developer apps to set up.
+**Grow on social media with free skills for your AI.** Find hooks, turn old footage into B-roll, make trial reel variations, post everywhere and see what worked.
+
+The official [PostOnce](https://postonce.to?utm_source=github&utm_campaign=skills) skills and MCP server for Claude, ChatGPT, Cursor and Codex: your agent writes a native post for each platform and crossposts it to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest in one request, sets up autopost workflows so every new post on one account goes out to your others, and plans and schedules weeks of content, all through each platform's official API. There's no scraping, no browser automation and no developer apps to set up.
 
 The skills know each platform's limits and formats, and come with 100 proven hooks and 49 viral video formats, so your agent writes posts that fit before it publishes them.
 
