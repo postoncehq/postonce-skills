@@ -1,0 +1,94 @@
+{
+ "id": "scenes",
+ "title": "scenes",
+ "groups": [
+  "All",
+  "Word"
+ ],
+ "items": [
+  {
+   "id": "cards",
+   "name": "cards",
+   "group": "All",
+   "piece": "scenes/cards",
+   "description": "1 to 4 findings or steps. items: [{title, text, img, value}]. Values must be real ones the user gave."
+  },
+  {
+   "id": "chat",
+   "name": "chat",
+   "group": "All",
+   "piece": "scenes/chat",
+   "description": "A chat with an assistant: \"ask\" is typed, \"reply\" lines arrive. app: {img, label}. at: [typing starts, reply line 1, 2, ...]."
+  },
+  {
+   "id": "comment",
+   "name": "comment",
+   "group": "All",
+   "piece": "scenes/comment",
+   "description": "The ending: comment one word. Only for something the user really sends. note: what they get. gift: {img, from, text} is the message they receive."
+  },
+  {
+   "id": "film",
+   "name": "film",
+   "group": "All",
+   "piece": "scenes/film",
+   "description": "\"You film it\": a phone recording. img (optional) is a real picture of the user or their thing; without one the phone shows the line to say."
+  },
+  {
+   "id": "flow",
+   "name": "flow",
+   "group": "All",
+   "piece": "scenes/flow",
+   "description": "One thing goes to many. from: {img, label} is the middle, \"what\": {img} (the user's picture or video) goes in first, to: 1 to 9 of {img, label}, \"done\": true ticks each one."
+  },
+  {
+   "id": "join",
+   "name": "join",
+   "group": "All",
+   "piece": "scenes/join",
+   "description": "Two real logos snap together at \"at\". a and b: {img, label}."
+  },
+  {
+   "id": "menu",
+   "name": "menu",
+   "group": "All",
+   "piece": "scenes/menu",
+   "description": "A settings screen with one press. rows: [{label, img, note}], \"pick\" is the row pressed (or \"button\" is pressed), \"done\" is what it then says. \"shown\" as a recreation of the real screen: use the exact words the real product shows, or use screen.js with a real screenshot."
+  },
+  {
+   "id": "plan",
+   "name": "plan",
+   "group": "All",
+   "piece": "scenes/plan",
+   "description": "The finished week: up to 7 posts light up one by one. A strong first scene when the video is about having a week done. posts: [{day, img, title, time, apps: [{img}, ...]}, ...]. Leave out \"title\" when the picture already has its words on it. \"by\": [{img}, {img}] are the logos that did it, in the last place. \"example\": true when the posts are made up."
+  },
+  {
+   "id": "posts",
+   "name": "posts",
+   "group": "All",
+   "piece": "scenes/posts",
+   "description": "The user's posts being read, then the best ones stand out. posts: up to 9 of {img, views}, \"best\": [numbers of the winners, first is 0]. at: [reading starts, winners show]. account: {img, label}. Views are the user's real ones, or set \"example\": true."
+  },
+  {
+   "id": "screen",
+   "name": "screen",
+   "group": "All",
+   "piece": "scenes/screen",
+   "description": "The user's REAL screenshot, big, with a slow move to the part that matters. \"look\": [x, y, w, h] in parts of the picture (0 to 1) zooms there at \"at\". \"press\": [x, y] taps there. \"label\" sits above."
+  },
+  {
+   "id": "week",
+   "name": "week",
+   "group": "All",
+   "piece": "scenes/week",
+   "description": "A week filling up. days: [\"Mon\", ...] (up to 7), posts: [{day: 0, time: \"9:00\", img}, ...] (up to 14) land in order from \"at\"."
+  },
+  {
+   "id": "words",
+   "name": "words",
+   "group": "Word",
+   "piece": "scenes/words",
+   "description": "Up to three big lines, one per beat. \"logo\" puts the brand's own mark above."
+  }
+ ]
+}

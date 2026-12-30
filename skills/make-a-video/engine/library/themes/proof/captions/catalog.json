@@ -1,0 +1,17 @@
+{
+ "id": "captions",
+ "title": "Captions",
+ "groups": [
+  "All"
+ ],
+ "items": [
+  {
+   "id": "proof",
+   "name": "proof",
+   "group": "All",
+   "piece": "captions/proof",
+   "description": "What is said, a few words at a time.",
+   "backed": true
+  }
+ ]
+}

@@ -1,0 +1,66 @@
+{
+ "id": "scenes",
+ "title": "scenes",
+ "groups": [
+  "All",
+  "Word"
+ ],
+ "items": [
+  {
+   "id": "comment",
+   "name": "comment",
+   "group": "All",
+   "piece": "scenes/comment",
+   "description": "The ending: comment one word. Only for something the user really sends."
+  },
+  {
+   "id": "flow",
+   "name": "flow",
+   "group": "All",
+   "piece": "scenes/flow",
+   "description": "One thing goes to many (\"way\": \"out\"), or many come into one (\"in\"). 1 to 9 targets. \"what\": {img} is the thing being sent (the user's own video or picture): it goes into the middle first."
+  },
+  {
+   "id": "list",
+   "name": "list",
+   "group": "All",
+   "piece": "scenes/list",
+   "description": "A short hand-written list (2 to 5 lines) that gets ticked. \"title\" is optional."
+  },
+  {
+   "id": "person",
+   "name": "person",
+   "group": "All",
+   "piece": "scenes/person",
+   "description": "The character reacts: \"pose\" is one pose or a list, \"at\" when each starts. \"holds\" is what they made or have; \"says\" goes in a bubble."
+  },
+  {
+   "id": "picture",
+   "name": "picture",
+   "group": "All",
+   "piece": "scenes/picture",
+   "description": "The user's own picture or screenshot taped to the page. \"ring\": [x, y, w, h] in parts of the picture (0 to 1) circles a detail at \"at\"."
+  },
+  {
+   "id": "tally",
+   "name": "tally",
+   "group": "All",
+   "piece": "scenes/tally",
+   "description": "The same job again and again: items land one by one, a counter goes up, the character gets tired. \"word\" is what is counted."
+  },
+  {
+   "id": "versus",
+   "name": "versus",
+   "group": "All",
+   "piece": "scenes/versus",
+   "description": "Two ways, one above the other. \"bad\" is crossed out, \"good\" is circled. \"person\": true brings the character back, happy, beside it. Each: {title, items: [{img|label}, ...]}."
+  },
+  {
+   "id": "words",
+   "name": "words",
+   "group": "Word",
+   "piece": "scenes/words",
+   "description": "One or two big words, underlined by hand. \"logo\" puts the brand's own mark above."
+  }
+ ]
+}

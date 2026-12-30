@@ -1,0 +1,44 @@
+{
+ "id": "proof",
+ "title": "proof",
+ "summary": "The speaker stays on screen, real pictures appear above them. For talking to camera.",
+ "categories": [
+  "overlays",
+  "transitions",
+  "fonts",
+  "captions"
+ ],
+ "pieceFonts": [
+  "500 20px \"Archivo\"",
+  "650 20px \"Archivo\"",
+  "750 20px \"Archivo\"",
+  "850 20px \"Archivo\"",
+  "500 20px \"Inter\"",
+  "650 20px \"Inter\"",
+  "750 20px \"Inter\"",
+  "850 20px \"Inter\""
+ ],
+ "look": {
+  "surface": "#0b0b0c",
+  "ink": "#ffffff",
+  "dim": "#8b8e98",
+  "line": "#d9d9d9",
+  "accent": "#2f6bff",
+  "accent2": "#22c55e",
+  "head": "Archivo",
+  "headWeight": 800,
+  "body": "Inter",
+  "mono": "Inter",
+  "card": "flat",
+  "radius": 30
+ },
+ "colors": {
+  "night": "#0b0b0c",
+  "ink": "#ffffff"
+ },
+ "frame": {
+  "background": "#0b0b0c",
+  "headingFont": "Archivo",
+  "headingColor": "#ffffff"
+ }
+}

@@ -3,10 +3,12 @@ name: post-everywhere
 description: Post one text, idea, blog post, link, image or video on several platforms with PostOnce, then see where it won. Writes each platform its own version, picks a cover, shows everything in one message, and sends it after one yes. On request it also finds a best time, uses an Instagram trial reel, compares the results, or posts the winner again. Use when the user names two or more platforms for one thing, even if they only want captions ready to paste, or says "post this everywhere", crosspost, repurpose, share on all my socials, adapt one post for several platforms, pick a cover, best time to post, "how did my clip do", "which platform did best", scoreboard, "post the winner again" or encore.
 metadata:
   author: PostOnce
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Post everywhere
+
+If `~/.postonce/voice.md` exists, or the app remembers how the user writes, write in that voice. Say nothing if there is none.
 
 The user gives you one thing. You show one message with every post ready. They say **post**, and it goes out.
 

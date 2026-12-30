@@ -1,0 +1,595 @@
+{
+ "id": "overlays",
+ "title": "Overlays",
+ "summary": "Shared pieces: drawn once, worn by every theme (its colours, fonts and card style from theme.json \"look\"). A theme's own piece of the same name wins.",
+ "usage": "{\"piece\": \"overlays/stat-card\", \"props\": {\"value\": 87, \"suffix\": \"%\", \"label\": \"...\"}}",
+ "groups": [
+  "Data",
+  "Marks",
+  "Media",
+  "Objects",
+  "Words",
+  "Carousels",
+  "Drawn",
+  "UI",
+  "Collage",
+  "Photo and paper",
+  "Keepsakes",
+  "Stories",
+  "Numbers",
+  "Metaphors",
+  "Compare"
+ ],
+ "items": [
+  {
+   "id": "stat-card",
+   "name": "Stat card",
+   "group": "Data",
+   "piece": "overlays/stat-card",
+   "description": "A card with one big number that counts up and a label under it; an accent bar fills to the percentage. Props: value, prefix, suffix, label, decimals, x, y (top-left), w.",
+   "over": true
+  },
+  {
+   "id": "mark-circle",
+   "name": "Hand-drawn circle",
+   "group": "Marks",
+   "piece": "overlays/mark-circle",
+   "description": "A pen circle that draws itself around a word, number or button, in the theme's accent. Props: x, y (centre), w, h (size of the thing circled), at, draw (seconds), width. Never around the face.",
+   "over": true
+  },
+  {
+   "id": "mark-arrow",
+   "name": "Big arrow",
+   "group": "Marks",
+   "piece": "overlays/mark-arrow",
+   "description": "A big solid arrow that shoots in from its tail and lands pointing at something on screen (a button, an input bar, a number), then keeps nudging toward it. Theme accent unless color is given; dark edge so it reads on a bright picture. Props: x1, y1 (tail), x2, y2 (tip), width (shaft), color, delay, fly (seconds), nudge. Never at or across the face.",
+   "over": true
+  },
+  {
+   "id": "picture",
+   "name": "Full-screen picture, slow push",
+   "group": "Media",
+   "piece": "overlays/picture",
+   "description": "A still picture filling the frame (cover-cropped) with a slow push-in, for a full-screen cutaway of a contact sheet, poster or screenshot. Props: src, zoom [from, to], focus [x, y] (0..1), fadeIn, ease ('linear' | 'inout'). Use with \"cutaway\": true."
+  },
+  {
+   "id": "water-glass",
+   "name": "Glass of water, draining or filling",
+   "group": "Objects",
+   "piece": "overlays/water-glass",
+   "description": "A drinking glass whose water level moves between two fills with a rippling surface and bubbles; a small line above, a big label landing under it. Levels show a state, no figures are printed. Props: from, to (0..1), at, dur, kicker, label, labelAt, warn (label in the accent), pour (a stream falls in while it fills), color (the water; the accent by default), cx, top, w, h."
+  },
+  {
+   "id": "stretch-figure",
+   "name": "Stick figure, stiff to stretched",
+   "group": "Objects",
+   "piece": "overlays/stretch-figure",
+   "description": "A front-on stick figure moving between two poses, 'stiff' (hunched, arms tucked in) and 'reach' (tall, arms overhead); a small line above, a big label landing under it. Shows a state, no figures are printed. Props: from, to (pose names), at, dur, kicker, label, labelAt, warn (pulsing marks on neck, back and knees; label in the accent), flow (dots run out along the limbs from flowAt), color (marks and dots; the accent by default), cx, ground, scale."
+  },
+  {
+   "id": "sun-window",
+   "name": "Window, curtains opening to the sun",
+   "group": "Objects",
+   "piece": "overlays/sun-window",
+   "description": "A window whose curtains slide open while the sun rises behind the glass and its rays turn on, daylight spilling under the sill; a small line above, a big label landing under it. How far the curtains are open shows a state, no figures are printed. Props: from, to (0..1 open), at, dur, kicker, label, labelAt, warn (label in the accent), color (the sun and daylight; the accent by default), cx, top, w, h."
+  },
+  {
+   "id": "pick-grid",
+   "name": "Pick grid",
+   "group": "Marks",
+   "piece": "overlays/pick-grid",
+   "description": "A grid of numbered option tiles for 'many options, pick one': tiles pop in, one lights up in the accent while the rest dim, then a few more light up crooked; a mono readout counts the picks (14 WAYS, 1 OF 14, 6 OF 14). Props: count, cols, x, y (top-left), w, one, oneAt, many, manyAt, manyStep, unit.",
+   "over": true
+  },
+  {
+   "id": "name-tag",
+   "name": "Name tag (HELLO, my name is)",
+   "group": "Objects",
+   "piece": "overlays/name-tag",
+   "description": "A 'HELLO, my name is' sticker badge: the name writes on, can slip away and be replaced (forgetAt + after, e.g. '???'), and a drawn rose can bloom on its corner (bloom [from, to]) for turning a name into a picture; a small line above, a big label landing under it. Props: name, at, dur, forgetAt, after, kicker, label, labelAt, warn, bloom, bloomAt, bloomDur, color, leaf, tilt, enter, cx, top, w, h."
+  },
+  {
+   "id": "speech-bubbles",
+   "name": "Speech bubbles (a short exchange)",
+   "group": "Objects",
+   "piece": "overlays/speech-bubbles",
+   "description": "A short spoken exchange as speech bubbles, the other person on the left and the reply on the right, each popping in from its tail at its moment; one marked word per line is drawn in the accent and underlined. A small line above, a big label under. Props: lines [{text, side, at, mark}], size, top, gap, max, kicker, label, labelAt, labelY, warn."
+  },
+  {
+   "id": "spatial-windows",
+   "name": "Spatial windows",
+   "group": "Objects",
+   "piece": "overlays/spatial-windows",
+   "description": "Frosted app windows hanging in the air around the speaker at different depths, turned toward the speaker like a headset workspace: they fly in from far behind one after another, settle and float while their contents come alive (views counting up, Claude's progress bar, a reel playing, a bar chart growing, a REC chip). Use it twice for depth: {\"layer\": \"back\"} with \"behind\": \"person\", and {\"layer\": \"front\"}. Props: windows [{kind: stat|claude|player|bars|pill, x, y, w, h, z, ry, layer, ...text}], stagger, fly. Wears the theme: its fonts, corner radius and accent colour (\"accent\" overrides it).",
+   "over": true
+  },
+  {
+   "id": "picture-pop",
+   "name": "Picture pop",
+   "group": "Media",
+   "piece": "overlays/picture-pop",
+   "description": "A picture popping up over the speaker: it grows to full size in a few frames and holds, fitted inside its box whatever its shape (portrait, square, landscape). For a result, a product shot, a screenshot. Props: src, x, y, width, height (the box), radius, pop (seconds), from (starting size).",
+   "over": true
+  },
+  {
+   "id": "label-tabs",
+   "name": "Label tabs",
+   "group": "Words",
+   "piece": "overlays/label-tabs",
+   "description": "White tabs with dark words stacked above the head, like a phone editor's text labels: the promise over the hook, the closing ask at the end. One tab per line, touching; still and fully formed on the first frame. Props: lines, y, size, weight, pitch, fill, color.",
+   "over": true
+  },
+  {
+   "id": "clip-cards",
+   "name": "Clip cards",
+   "group": "Media",
+   "piece": "overlays/clip-cards",
+   "description": "Playing video clips as phone-shaped cards over the speaker: each card pops in on its moment and plays its clip (finished videos, examples, a wall of results). A clip is a sprite sheet of its frames, so playback is exact. Props: clips [{src, x, y, width, at, tilt}], cols, rows, frames, fps, shape, radius, border, borderColor, pop, loop, backdrop.",
+   "over": true
+  },
+  {
+   "id": "screen-pan",
+   "name": "Screen pan",
+   "group": "Media",
+   "piece": "overlays/screen-pan",
+   "description": "A wide (16:9) desktop screenshot in an upright video: it keeps its full height in a browser window and slides slowly sideways, left to right, so the whole screen is readable; a cursor drifts over it. Props: src, imgWidth, imgHeight, y, height, from, to, hold, url, backdrop, cursor. Optional tour [{at, zoom, x, y}] scrolls in 2 dimensions from an overview through details; at is a fraction of the slot, x/y are normalized pan travel. width, viewportHeight and x size the viewport.",
+   "over": true
+  },
+  {
+   "id": "file-drop",
+   "name": "File drop",
+   "group": "Media",
+   "piece": "overlays/file-drop",
+   "description": "A dashed drop zone with file cards (thumbnail, file name, small tag) falling into it one after another into a messy pile; the zone lights up on each landing and counts them. For dropping in raw footage, uploads, files. Props: files [{src, name}], tag, title, counted, x, y, width, height, step, first, fall, accent.",
+   "over": true
+  },
+  {
+   "id": "source-clip",
+   "name": "Source clip",
+   "group": "Media",
+   "piece": "overlays/source-clip",
+   "description": "A real screenshot of an article, a post or a page on a sheet, with the key passage marked while it is said: highlighter, underline, pen box, a loop round a number, a tick. Name the passage and the piece finds it (quotes: [{text, at, style}], from the <src>.json that npm run clip writes), or give boxes in screenshot pixels (marks). The sheet, pen and source tab wear the theme's look. Capture with: npm run clip <project> <url>. Props: src, x, y, width, crop, focus, pushAt, push, marks, quotes, sweep, color, tilt, enter, label, labelAt, backdrop.",
+   "over": true
+  },
+  {
+   "id": "ribbon-carousel",
+   "name": "Ribbon carousel",
+   "group": "Carousels",
+   "piece": "overlays/ribbon-carousel",
+   "description": "Cards on a tilted ring that spins past the camera and settles with one in front; back cards are higher, smaller, dimmer. Props: items (strings or {label, src}), n, x, y, w, h, radius, tilt, turns, spin, land.",
+   "over": true
+  },
+  {
+   "id": "card-tunnel",
+   "name": "Card tunnel",
+   "group": "Carousels",
+   "piece": "overlays/card-tunnel",
+   "description": "Cards rush toward the viewer out of a vanishing point, each flying off a different side; the last lands centre and holds. Props: items, n, x, y, w, h, gap, fly, spread.",
+   "over": true
+  },
+  {
+   "id": "stack-deal",
+   "name": "Stack deal",
+   "group": "Carousels",
+   "piece": "overlays/stack-deal",
+   "description": "A deck at the bottom deals cards into a fan, each flipping from back to face on the way. Props: items, n, x, y, w, h, radius, arc, gap, deal.",
+   "over": true
+  },
+  {
+   "id": "cover-flow",
+   "name": "Cover flow",
+   "group": "Carousels",
+   "piece": "overlays/cover-flow",
+   "description": "A row with the centre card large and the sides angled and receding; it steps card by card until `land` is in the middle. Props: items, n, x, y, w, h, gap, start, land, step.",
+   "over": true
+  },
+  {
+   "id": "cube-wall",
+   "name": "Tile wall",
+   "group": "Carousels",
+   "piece": "overlays/cube-wall",
+   "description": "A grid of tiles flips in a diagonal wave; then all but `pick` drop away and that tile grows to fill the middle. Props: items, cols, rows, size, gap, x, y, pick, hold, flip.",
+   "over": true
+  },
+  {
+   "id": "float-cluster",
+   "name": "Float cluster",
+   "group": "Carousels",
+   "piece": "overlays/float-cluster",
+   "description": "Small cards float in 3D with parallax around a point, then collapse into one big titled card. Props: items, n, x, y, spread, size, title, collapse, seed.",
+   "over": true
+  },
+  {
+   "id": "arrow-path",
+   "name": "Drawn arrow",
+   "group": "Drawn",
+   "piece": "overlays/arrow-path",
+   "description": "A hand-drawn curved arrow draws itself from (x1,y1) to (x2,y2) and its head flicks in; optional label. Props: x1, y1, x2, y2, bend, label, at, draw, width.",
+   "over": true
+  },
+  {
+   "id": "circle-note",
+   "name": "Circle and note",
+   "group": "Drawn",
+   "piece": "overlays/circle-note",
+   "description": "A scribbled double ring around something, then a handwritten-style note on a short leader line. Props: x, y, w, h, note, nx, ny, at, draw. Never around the face.",
+   "over": true
+  },
+  {
+   "id": "underline-sweep",
+   "name": "Marker underline",
+   "group": "Drawn",
+   "piece": "overlays/underline-sweep",
+   "description": "A rough marker underline sweeps under a word with a thinner second stroke. Props: x, y, w, at, draw, width, second.",
+   "over": true
+  },
+  {
+   "id": "callout-line",
+   "name": "Callout line",
+   "group": "Drawn",
+   "piece": "overlays/callout-line",
+   "description": "A dot with a pulse ring, a bent thin line and a label card that slides out along it. Props: x, y, side, rise, run, title, sub, at.",
+   "over": true
+  },
+  {
+   "id": "swipe-tutorial",
+   "name": "Swipe tutorial",
+   "group": "UI",
+   "piece": "overlays/swipe-tutorial",
+   "description": "A phone-frame card with a touch ring that swipes up/left or taps while its feed scrolls. Props: x, y, w, h, gesture (swipe-up | swipe-left | tap), hint, at, move.",
+   "over": true
+  },
+  {
+   "id": "notif-stack",
+   "name": "Notification stack",
+   "group": "UI",
+   "piece": "overlays/notif-stack",
+   "description": "Notification cards drop in one after another, pushing older ones down, shrinking and fading with age. Props: items [{title, body}] (put true copy), x, y, w, gap, max.",
+   "over": true
+  },
+  {
+   "id": "progress-ring",
+   "name": "Progress ring",
+   "group": "UI",
+   "piece": "overlays/progress-ring",
+   "description": "A ring fills to a value while the number counts up; tick marks light as it passes. Props: x, y, r, value (0-100), suffix, label, thickness, at, fill.",
+   "over": true
+  },
+  {
+   "id": "paper-cutouts",
+   "name": "Paper cutouts",
+   "group": "Collage",
+   "piece": "overlays/paper-cutouts",
+   "description": "Torn-paper shapes slide in from the sides into a loose collage with tape strips of words. Props: n, x, y, spread, size, words, seed. Best as a cutaway background.",
+   "over": true
+  },
+  {
+   "id": "polaroid-pile",
+   "name": "Instant photos",
+   "group": "Photo and paper",
+   "piece": "overlays/polaroid-pile",
+   "description": "Instant photos drop one by one onto a loose pile, each with a bounce, a strip of tape and an italic caption. Props: items (strings or {label, src}), n, x, y, w, spread, gap, seed.",
+   "over": true
+  },
+  {
+   "id": "film-strip",
+   "name": "Film strip",
+   "group": "Photo and paper",
+   "piece": "overlays/film-strip",
+   "description": "A strip of film with sprocket holes slides across, slows, and `pick` grows inside gold corner brackets while the rest dim. Props: items, n, x, y, frame, gap, pick, travel, slide, hold.",
+   "over": true
+  },
+  {
+   "id": "contact-sheet",
+   "name": "Contact sheet",
+   "group": "Photo and paper",
+   "piece": "overlays/contact-sheet",
+   "description": "A photographer's contact sheet of small frames with folios and crop marks; a hand-drawn gold ring circles `pick` and the others fall back. Props: items, cols, rows, frame, gap, x, y, pick, ring.",
+   "over": true
+  },
+  {
+   "id": "newspaper-clipping",
+   "name": "Newspaper clipping",
+   "group": "Photo and paper",
+   "piece": "overlays/newspaper-clipping",
+   "description": "A torn clipping rises into frame: mono masthead, big serif headline, column bars; a gold marker sweeps behind a phrase. Props: headline, mark, masthead, x, y, w, size. The body bars are decoration, never copy.",
+   "over": true
+  },
+  {
+   "id": "typewriter-page",
+   "name": "Typewriter page",
+   "group": "Photo and paper",
+   "piece": "overlays/typewriter-page",
+   "description": "A sheet slides up and its lines type out in mono with a blinking gold caret; the last line gets a marker underline. Props: lines, x, y, w, size, cps, at.",
+   "over": true
+  },
+  {
+   "id": "magnifier-lens",
+   "name": "Magnifier lens",
+   "group": "Photo and paper",
+   "piece": "overlays/magnifier-lens",
+   "description": "A page of text with a magnifying lens that drifts over it and settles on a phrase, enlarging it inside a gold rim. Props: word, bars, x, y, w, size, at, find.",
+   "over": true
+  },
+  {
+   "id": "pinboard-threads",
+   "name": "Pinboard threads",
+   "group": "Objects",
+   "piece": "overlays/pinboard-threads",
+   "description": "Note cards pinned at slight angles joined by a gold thread that draws from one to the next (how it connects). Props: items (strings), n, x, y, spread, w, gap, seed.",
+   "over": true
+  },
+  {
+   "id": "curtain-reveal",
+   "name": "Curtain reveal",
+   "group": "Objects",
+   "piece": "overlays/curtain-reveal",
+   "description": "Two pleated curtains part to reveal a lit card on a stage with a spotlight, a big serif title and a mono folio. Props: title, sub, x, y, w, h, open, dur.",
+   "over": true
+  },
+  {
+   "id": "dial-gauge",
+   "name": "Dial gauge",
+   "group": "Objects",
+   "piece": "overlays/dial-gauge",
+   "description": "A half-circle gauge with ticks, a filling arc and a needle that swings up with an overshoot and settles on `value`. Props: value (0-100), unit, label, x, y, r, at, swing. Default value is illustrative.",
+   "over": true
+  },
+  {
+   "id": "route-map",
+   "name": "Route map",
+   "group": "Objects",
+   "piece": "overlays/route-map",
+   "description": "A dotted route wanders between pins; each pin drops in when the route reaches it with its label; a traveller dot rides the line. Props: stops (strings), x, y, spread, at, draw.",
+   "over": true
+  },
+  {
+   "id": "domino-chain",
+   "name": "Domino chain",
+   "group": "Objects",
+   "piece": "overlays/domino-chain",
+   "description": "A row of dominoes topples one into the next (cause and effect), each with a step number and a word; the last lands a result card. Props: steps, n, x, y, w, h, gap, delay, result.",
+   "over": true
+  },
+  {
+   "id": "balance-scale",
+   "name": "Balance scale",
+   "group": "Objects",
+   "piece": "overlays/balance-scale",
+   "description": "A balance with a pan at each end: weight blocks drop on and the beam tips toward the heavier side with a small overshoot. Props: left {label, weight}, right {label, weight}, x, y, beam, drop.",
+   "over": true
+  },
+  {
+   "id": "vinyl-record",
+   "name": "Vinyl record",
+   "group": "Keepsakes",
+   "piece": "overlays/vinyl-record",
+   "description": "A record slides out of its sleeve and spins while a tonearm swings down; the label carries a title and artist. Props: title, artist, x, y, r, rpm, at.",
+   "over": true
+  },
+  {
+   "id": "block-tower",
+   "name": "Block tower",
+   "group": "Keepsakes",
+   "piece": "overlays/block-tower",
+   "description": "Blocks drop one by one and stack into a tower with a small squash on landing; the top block is gold. Props: layers (bottom first), x, y, w, h, gap.",
+   "over": true
+  },
+  {
+   "id": "ticket-stub",
+   "name": "Ticket stub",
+   "group": "Keepsakes",
+   "piece": "overlays/ticket-stub",
+   "description": "A ticket slides in, then its stub tears off along the perforation and flies away. Props: title, sub, admit, x, y, w, h, tear.",
+   "over": true
+  },
+  {
+   "id": "envelope-letter",
+   "name": "Envelope and letter",
+   "group": "Keepsakes",
+   "piece": "overlays/envelope-letter",
+   "description": "An envelope slides in, the flap opens and a letter rises out with a title and a line. Props: title, sub, x, y, w, h, open.",
+   "over": true
+  },
+  {
+   "id": "hourglass",
+   "name": "Hourglass",
+   "group": "Keepsakes",
+   "piece": "overlays/hourglass",
+   "description": "Sand runs through the neck from the top bulb to the bottom, then the glass flips. Props: label, x, y, h, w, fall, flip.",
+   "over": true
+  },
+  {
+   "id": "lock-key",
+   "name": "Lock and key",
+   "group": "Keepsakes",
+   "piece": "overlays/lock-key",
+   "description": "A padlock; a key slides in and turns, the shackle pops open with sparkle lines and a caption. Props: label, x, y, size, at.",
+   "over": true
+  },
+  {
+   "id": "flip-book",
+   "name": "Opening book",
+   "group": "Stories",
+   "piece": "overlays/flip-book",
+   "description": "A closed book lands and its cover swings open onto a title page. Props: cover, title, sub, x, y, w, h, open.",
+   "over": true
+  },
+  {
+   "id": "sticky-notes",
+   "name": "Sticky notes",
+   "group": "Stories",
+   "piece": "overlays/sticky-notes",
+   "description": "Notes slap onto the frame one by one, slightly rotated with curled corners; the last is gold. Props: items, cols, x, y, size, gap, seed.",
+   "over": true
+  },
+  {
+   "id": "checklist-paper",
+   "name": "Paper checklist",
+   "group": "Stories",
+   "piece": "overlays/checklist-paper",
+   "description": "A paper checklist whose gold ticks draw themselves in one by one. Props: title, items, x, y, w, gap.",
+   "over": true
+  },
+  {
+   "id": "coin-stack",
+   "name": "Coin stack",
+   "group": "Numbers",
+   "piece": "overlays/coin-stack",
+   "description": "Gold coins drop into a growing stack while a serif count rises. Props: n, value, unit, label, x, y, w, gap.",
+   "over": true
+  },
+  {
+   "id": "thermometer",
+   "name": "Thermometer",
+   "group": "Numbers",
+   "piece": "overlays/thermometer",
+   "description": "The mercury climbs past ticks to a level while the number counts up. Props: value, unit, label, x, y, h, at, rise.",
+   "over": true
+  },
+  {
+   "id": "battery-charge",
+   "name": "Battery charge",
+   "group": "Numbers",
+   "piece": "overlays/battery-charge",
+   "description": "A battery fills cell by cell with a pulsing bolt and a counting percentage. Props: value, label, x, y, w, h, at, rise.",
+   "over": true
+  },
+  {
+   "id": "stopwatch",
+   "name": "Stopwatch",
+   "group": "Numbers",
+   "piece": "overlays/stopwatch",
+   "description": "The hand sweeps while a mono time counts up and a gold arc marks the elapsed part. Props: time, label, x, y, r, at, run.",
+   "over": true
+  },
+  {
+   "id": "calendar-tear",
+   "name": "Tear-off calendar",
+   "group": "Numbers",
+   "piece": "overlays/calendar-tear",
+   "description": "Sheets are torn off and fly away until the last date is ringed in gold. Props: from, to, month, tail, x, y, w, h, gap.",
+   "over": true
+  },
+  {
+   "id": "lightbulb",
+   "name": "Light bulb",
+   "group": "Metaphors",
+   "piece": "overlays/lightbulb",
+   "description": "A bulb flickers twice and switches on; glow swells, rays fan out, caption rises. Props: label, x, y, size, at.",
+   "over": true
+  },
+  {
+   "id": "staircase",
+   "name": "Staircase",
+   "group": "Metaphors",
+   "piece": "overlays/staircase",
+   "description": "Steps rise one after another with labels; a gold dot climbs to the top. Props: steps, x, y, w, h, gap.",
+   "over": true
+  },
+  {
+   "id": "funnel-pour",
+   "name": "Funnel",
+   "group": "Metaphors",
+   "piece": "overlays/funnel-pour",
+   "description": "Many dots rain into a funnel and a few come out gold. Props: n, keep, inLabel, outLabel, x, y, w, h, seed.",
+   "over": true
+  },
+  {
+   "id": "gear-train",
+   "name": "Gear train",
+   "group": "Metaphors",
+   "piece": "overlays/gear-train",
+   "description": "Three meshed gears turn together, each carrying a word. Props: labels, x, y, r, speed.",
+   "over": true
+  },
+  {
+   "id": "traffic-light",
+   "name": "Traffic light",
+   "group": "Metaphors",
+   "piece": "overlays/traffic-light",
+   "description": "A traffic light cycles three lamps with a word beside the lit one. Props: words, x, y, size.",
+   "over": true
+  },
+  {
+   "id": "rocket-launch",
+   "name": "Rocket launch",
+   "group": "Metaphors",
+   "piece": "overlays/rocket-launch",
+   "description": "A rocket shakes, lifts off along a dotted line to a gold star. Props: label, x, y, h, at.",
+   "over": true
+  },
+  {
+   "id": "podium",
+   "name": "Podium",
+   "group": "Compare",
+   "piece": "overlays/podium",
+   "description": "Second, third, then a tall gold first place rise with a word each. Props: first, second, third, x, y, w, h.",
+   "over": true
+  },
+  {
+   "id": "venn-overlap",
+   "name": "Venn overlap",
+   "group": "Compare",
+   "piece": "overlays/venn-overlap",
+   "description": "Two circles slide together and the overlap lights gold with the shared idea. Props: a, b, mid, x, y, r, at.",
+   "over": true
+  },
+  {
+   "id": "iceberg",
+   "name": "Iceberg",
+   "group": "Compare",
+   "piece": "overlays/iceberg",
+   "description": "A small visible tip and a huge hidden mass below the waterline; the view slides down. Props: tip, hidden, x, y, w, at.",
+   "over": true
+  },
+  {
+   "id": "magnet-pull",
+   "name": "Magnet pull",
+   "group": "Compare",
+   "piece": "overlays/magnet-pull",
+   "description": "A horseshoe magnet pulls word chips in until they cling in a row. Props: words, label, x, y, seed, gap.",
+   "over": true
+  },
+  {
+   "id": "target-dart",
+   "name": "Target and dart",
+   "group": "Compare",
+   "piece": "overlays/target-dart",
+   "description": "A dart flies in on an arc and sticks in the bullseye with a ripple. Props: label, x, y, r, at.",
+   "over": true
+  },
+  {
+   "id": "emoji-dance",
+   "name": "Emoji dance",
+   "group": "Media",
+   "piece": "overlays/emoji-dance",
+   "description": "A row of emoji dancing just above the speaker's head: they pop in one after another, hop and sway on a beat and follow the head (never on the face, never under the app's top bar). For a playful beat: mushrooms, notes, stars. Props: emoji (one, or a list to alternate), count, size, gap, clear (headroom above the face), hop, sway, beat (hops a second), stagger.",
+   "over": true
+  },
+  {
+   "id": "money-burn",
+   "name": "Money burn",
+   "group": "Objects",
+   "piece": "overlays/money-burn",
+   "description": "Wasting money: a stack of dollar bills bursts with a hot flash, the bills tumble outward and burn away along ragged edges (charred rim, rising flames, embers). Transparent, over any scene. Props: count, x, y, burstAt, speed, burnAt, burnFor, billW, flash, embers, symbol.",
+   "over": true
+  },
+  {
+   "id": "graphic-wall",
+   "name": "Graphic wall",
+   "group": "Media",
+   "piece": "overlays/graphic-wall",
+   "description": "A wall of phone-shaped stills (real graphics) popping in and drifting up like a feed, a white plate counting up in the middle and pills landing on spoken words. For \"hundreds of templates\". Props: images, cols, tileW, step, scroll, dim, value, suffix, label, countAt, countFor, plateY, named [{text, at}].",
+   "over": true
+  },
+  {
+   "id": "graphic-fly",
+   "name": "Graphics flying at you",
+   "group": "Media",
+   "piece": "overlays/graphic-fly",
+   "description": "A storm of phone-shaped stills shooting out of a vanishing point and flying past the viewer, faster and faster. For \"so much content\". Props: images, count, at, for, life, x, y, cardW, accel.",
+   "over": true
+  }
+ ]
+}

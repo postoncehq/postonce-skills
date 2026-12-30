@@ -1,0 +1,35 @@
+{
+ "id": "fonts",
+ "title": "Fonts",
+ "groups": [
+  "All"
+ ],
+ "items": [
+  {
+   "id": "archivo",
+   "family": "Archivo",
+   "name": "Archivo",
+   "group": "All",
+   "file": "../../../_shared/fonts/Archivo-Variable.ttf",
+   "weights": [
+    100,
+    900
+   ],
+   "license": "OFL-1.1",
+   "licenseFile": "../../../_shared/fonts/archivo-LICENSE.txt"
+  },
+  {
+   "id": "inter",
+   "family": "Inter",
+   "name": "Inter",
+   "group": "All",
+   "file": "../../../_shared/fonts/Inter-Variable.ttf",
+   "weights": [
+    100,
+    900
+   ],
+   "license": "OFL-1.1",
+   "licenseFile": "../../../_shared/fonts/inter-LICENSE.txt"
+  }
+ ]
+}

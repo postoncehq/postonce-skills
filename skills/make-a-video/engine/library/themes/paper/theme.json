@@ -1,0 +1,38 @@
+{
+ "id": "paper",
+ "title": "paper",
+ "summary": "Marker drawings on squared paper with a small character. For ideas, stories and faceless videos.",
+ "categories": [
+  "scenes",
+  "transitions",
+  "fonts",
+  "captions"
+ ],
+ "pieceFonts": [
+  "400 20px \"Gochi Hand\"",
+  "400 20px \"Patrick Hand\""
+ ],
+ "look": {
+  "surface": "#fbfaf5",
+  "ink": "#1c1b1a",
+  "dim": "#8b8e98",
+  "line": "#d9d9d9",
+  "accent": "#2f6bff",
+  "accent2": "#22c55e",
+  "head": "Gochi Hand",
+  "headWeight": 800,
+  "body": "Patrick Hand",
+  "mono": "Patrick Hand",
+  "card": "flat",
+  "radius": 30
+ },
+ "colors": {
+  "night": "#fbfaf5",
+  "ink": "#1c1b1a"
+ },
+ "frame": {
+  "background": "#fbfaf5",
+  "headingFont": "Gochi Hand",
+  "headingColor": "#1c1b1a"
+ }
+}

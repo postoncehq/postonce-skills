@@ -1,0 +1,16 @@
+{
+  "_about": "The languages a video can be written and spoken in. One storyboard has one language: its narration, titles, captions and on-screen text are written in it, and its voice, transcription and quality checks follow it. 'kokoro' is the free offline voice (en-US keeps v1.1-zh / af_maple for existing installs; other languages use v1.0 beside it; null where Kokoro has no voice for the language). 'whisper' is the language code the transcriber uses; 'transcriber', where given, the Whisper model that hears the language (default: small.en for English, the multilingual small otherwise).",
+  "en-US": {"label": "English (United States)", "kokoro": {"lang": "en-us", "voice": "af_maple", "model": "v1.1"}, "whisper": "en"},
+  "en-GB": {"label": "English (United Kingdom)", "kokoro": {"lang": "en-gb", "voice": "bf_emma", "model": "v1.0"}, "whisper": "en"},
+  "pt-BR": {"label": "Português (Brasil)", "kokoro": {"lang": "pt-br", "voice": "pf_dora", "model": "v1.0"}, "whisper": "pt"},
+  "pt-PT": {"label": "Português (Portugal)", "kokoro": null, "whisper": "pt"},
+  "es-ES": {"label": "Español (España)", "kokoro": {"lang": "es", "voice": "ef_dora", "model": "v1.0"}, "whisper": "es"},
+  "es-MX": {"label": "Español (México)", "kokoro": {"lang": "es", "voice": "ef_dora", "model": "v1.0"}, "whisper": "es"},
+  "fr-FR": {"label": "Français (France)", "kokoro": {"lang": "fr-fr", "voice": "ff_siwis", "model": "v1.0"}, "whisper": "fr"},
+  "it-IT": {"label": "Italiano (Italia)", "kokoro": {"lang": "it", "voice": "if_sara", "model": "v1.0"}, "whisper": "it"},
+  "de-DE": {"label": "Deutsch (Deutschland)", "kokoro": null, "whisper": "de"},
+  "ja-JP": {"label": "日本語", "kokoro": null, "whisper": "ja"},
+  "zh-CN": {"label": "中文 (简体)", "kokoro": null, "whisper": "zh"},
+  "hi-IN": {"label": "हिन्दी", "kokoro": null, "whisper": "hi"},
+  "el-GR": {"label": "Ελληνικά", "kokoro": null, "whisper": "el", "transcriber": "large-v3"}
+}

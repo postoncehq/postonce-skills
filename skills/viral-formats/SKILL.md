@@ -3,10 +3,12 @@ name: viral-formats
 description: Pick and script a proven short-form video format from 49 formats ranked by how consistently they go viral on TikTok, Instagram Reels and YouTube Shorts, each with its hook, structure, ending and a real example. Use when the user asks for video ideas, a viral video format, what to film, a Reel, TikTok or Shorts idea, or a format that works on every platform.
 metadata:
   author: PostOnce
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Viral formats
+
+If `~/.postonce/voice.md` exists, or the app remembers how the user writes, write in that voice. Say nothing if there is none.
 
 `references/formats.md` holds 49 short-form formats, ranked by the number of examples with over a million views, how many platforms they work on, and median views. Browse them with videos at [postonce.to/free/viral-formats](https://postonce.to/free/viral-formats).
 

@@ -1,0 +1,4 @@
+{
+  "_about": "Where TikTok, Reels and Shorts draw their own UI on a 1080x1920 frame: the top 220 px (search bar), the bottom 450 px (caption, name, buttons), and the button column right of x 945 below y 1160. A phone taller than 9:16 also zooms the video until it fills the height and trims the sides: 56 px each side in Instagram on an iPhone, 97 px when nothing sits under the video. So left..right keeps 64 px each side. Graphics stay inside left..right, top..bottom; captions may go down to captionBottom. A full-frame app screen (library/ui/claude) fills the height like a phone's own screen and keeps only left..right. One source for library/_shared/placement.js, pipeline/qa.py, pipeline/sketch.py, library/_shared/signature.py and pipeline/draft/player.js.",
+  "left": 64, "top": 220, "right": 1016, "rightLow": 945, "split": 1160, "bottom": 1470, "captionBottom": 1660
+}

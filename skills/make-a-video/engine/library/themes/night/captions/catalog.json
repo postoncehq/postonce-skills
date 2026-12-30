@@ -1,0 +1,16 @@
+{
+ "id": "captions",
+ "title": "Captions",
+ "groups": [
+  "All"
+ ],
+ "items": [
+  {
+   "id": "night",
+   "name": "night",
+   "group": "All",
+   "piece": "captions/night",
+   "description": "What is said, a few words at a time."
+  }
+ ]
+}

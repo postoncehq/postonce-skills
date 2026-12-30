@@ -1,0 +1,33 @@
+{
+ "id": "fonts",
+ "title": "Fonts",
+ "groups": [
+  "All"
+ ],
+ "items": [
+  {
+   "id": "gochihand",
+   "family": "Gochi Hand",
+   "name": "Gochi Hand",
+   "group": "All",
+   "file": "files/GochiHand-Regular.ttf",
+   "weights": [
+    400
+   ],
+   "license": "OFL-1.1",
+   "licenseFile": "files/gochihand-LICENSE.txt"
+  },
+  {
+   "id": "patrickhand",
+   "family": "Patrick Hand",
+   "name": "Patrick Hand",
+   "group": "All",
+   "file": "files/PatrickHand-Regular.ttf",
+   "weights": [
+    400
+   ],
+   "license": "OFL-1.1",
+   "licenseFile": "files/patrickhand-LICENSE.txt"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+import {night, CARD, pictures, pointer, h, set, list, span, io, mix, esc, HEAD} from '../../kit.js';
+// The user's REAL screenshot, big, with a slow move to the part that matters. "look": [x, y, w, h] in parts of the picture (0 to 1) zooms there at "at". "press": [x, y] taps there. "label" sits above.
+export const meta = {duration: 4};
+export const defaults = {dur: 3};
+export async function mount(el, p) {
+  p = {...defaults, ...p}; const sz = (await pictures(p.img))[p.img], {world, color, move} = night(el, p), top = p.label ? 380 : 260, room = 1150 - top, k = Math.min(930 / sz.w, room / sz.h), tall = sz.h / sz.w > 1.2, w = tall ? sz.w * k : 930, hh = Math.min(room, sz.h * w / sz.w), y = top + (room - hh) / 2, c = h(world, {left: 540 - w / 2, top: y, width: w, height: hh, ...CARD, borderRadius: 30, overflow: 'hidden', background: '#fff'}), im = h(c, {left: 0, top: 0, width: w, height: sz.h * w / sz.w, transformOrigin: '0 0'}, `<img src="${p.img}" style="width:100%;display:block">`);
+  if (p.label) h(world, {left: 120, right: 120, top: 262, textAlign: 'center', font: `800 72px ${HEAD}`, color: '#fff', whiteSpace: 'nowrap'}, esc(p.label));
+  const at = list(p.at), a = at[0] ?? .5, L = p.look, ih = sz.h * w / sz.w, z = L ? Math.min(3, .94 * w / (L[2] * w), .94 * hh / (L[3] * ih)) : 1, tx = L ? w / 2 - (L[0] + L[2] / 2) * w * z : 0, ty = L ? hh / 2 - (L[1] + L[3] / 2) * ih * z : 0, cl = (v, lo) => Math.max(lo, Math.min(0, v)), X = cl(tx, w - w * z), Y = cl(ty, hh - ih * z), box = L ? h(im, {left: L[0] * w, top: L[1] * ih, width: L[2] * w, height: L[3] * ih, border: `${(6 / z).toFixed(1)}px solid ${color}`, borderRadius: 14 / z}) : null, pt = p.press ? [540 - w / 2 + p.press[0] * w * z + X, y + p.press[1] * ih * z + Y] : null, go = pt ? pointer(world, [pt[0] + 260, pt[1] + 320], pt, at[1] ?? a + .7) : null;
+  return {seek(t) { move(t, p.dur); const q = io(span(t, a, .55)); set(im, {transform: `translate(${(X * q).toFixed(1)}px,${(Y * q).toFixed(1)}px) scale(${mix(1, z, q).toFixed(4)})`}); if (box) set(box, {opacity: span(t, a + .4, .15)}); go?.(t); }};
+}

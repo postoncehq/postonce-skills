@@ -1,12 +1,14 @@
 ---
 name: content-calendar
-description: Plan one to four weeks of social posts across every connected platform, draft each one natively, and schedule them all through PostOnce. Use when the user asks for a content calendar, a posting schedule, a week or month of content, content ideas to schedule, or to repurpose a blog, podcast, newsletter or video into a series of posts.
+description: Plan one to four weeks of social posts across every connected platform, draft each one natively, and schedule them all through PostOnce. Use when the user asks for a content calendar, a posting schedule, a week or month of content, or content ideas to schedule. To turn one long thing into posts, use long-to-posts.
 metadata:
   author: PostOnce
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Content calendar
+
+If `~/.postonce/voice.md` exists, or the app remembers how the user writes, write in that voice. Say nothing if there is none.
 
 Plan a realistic run of posts, write them, and schedule them with PostOnce so the user doesn't have to come back every day. A calendar the user can keep up with beats an ambitious one they abandon.
 

@@ -1,0 +1,44 @@
+{
+ "id": "night",
+ "title": "night",
+ "summary": "One light, one big card at a time, a slow camera. For showing a product.",
+ "categories": [
+  "scenes",
+  "transitions",
+  "fonts",
+  "captions"
+ ],
+ "pieceFonts": [
+  "500 20px \"Archivo\"",
+  "650 20px \"Archivo\"",
+  "750 20px \"Archivo\"",
+  "850 20px \"Archivo\"",
+  "500 20px \"Inter\"",
+  "650 20px \"Inter\"",
+  "750 20px \"Inter\"",
+  "850 20px \"Inter\""
+ ],
+ "look": {
+  "surface": "#07080c",
+  "ink": "#f4f4f6",
+  "dim": "#8b8e98",
+  "line": "#d9d9d9",
+  "accent": "#2f6bff",
+  "accent2": "#22c55e",
+  "head": "Archivo",
+  "headWeight": 800,
+  "body": "Inter",
+  "mono": "Inter",
+  "card": "flat",
+  "radius": 30
+ },
+ "colors": {
+  "night": "#07080c",
+  "ink": "#f4f4f6"
+ },
+ "frame": {
+  "background": "#07080c",
+  "headingFont": "Archivo",
+  "headingColor": "#f4f4f6"
+ }
+}
