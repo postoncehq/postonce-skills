@@ -1,9 +1,9 @@
 ---
 name: postonce
-description: Crosspost and autopost social posts through a connected PostOnce MCP server. Publish or schedule to every account, set up autopost workflows between accounts, and inspect delivery. Use when the user wants to send content to their PostOnce accounts or configure a PostOnce workflow.
+description: The PostOnce connection itself. Connect accounts, upload media, send one finished post exactly as written, set up autopost workflows between accounts, check delivery and fix failed posts. Use for "connect PostOnce", "autopost from TikTok to Instagram", "did my post go out" or "why did it fail". To post one thing on several platforms ("post this everywhere", crosspost), use post-everywhere, which writes each platform its own version.
 metadata:
   author: PostOnce
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # PostOnce
@@ -30,7 +30,10 @@ Check drafts against these before calling `create_post`, because the server chan
 - **Hashtags past a platform's cap are removed** (for example 30 on Instagram, 5 on TikTok).
 - **Some platforms need media.** Instagram, TikTok and YouTube posts without media are rejected at `create_post`; Pinterest fails at publish time. Text-only posts work on X, Threads, Bluesky, LinkedIn and Facebook.
 - **Useful `platform_options`:** YouTube `title` (up to 100 characters; otherwise the first line of the content), `description` and `privacy` (`public`, `unlisted`, `private`); TikTok `publish_mode` (`direct` or `draft`) and `privacy`; Pinterest `boardId` and `link` (both optional); `ai_generated` on Instagram, TikTok and YouTube. Read the current tool schema for the full list.
-- **Not available through this server:** Instagram and Facebook Stories, reply chains or polls on X, Threads and Bluesky, first comments, analytics, reading comments, and editing or deleting posts that are already live. Say so plainly instead of approximating.
+- **First comments and threads:** `comments` adds a first comment on Instagram, Facebook, LinkedIn, YouTube and Reddit, and thread parts on X, Threads and Bluesky. Check the account's `capabilities.comments` first.
+- **Stories:** `publish_as_story` on Instagram and Facebook, with one image or one video.
+- **Numbers:** `get_analytics` and `get_post_analytics` cover TikTok, Instagram, YouTube and Facebook. There is no watch time.
+- **Not available through this server:** polls, reading or answering other people's comments, automatic DMs, and editing or deleting posts that are already live. Say so plainly instead of approximating.
 
 ## Publish or schedule a post
 

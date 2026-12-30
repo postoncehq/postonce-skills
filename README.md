@@ -46,13 +46,13 @@ Claude: Used the post-everywhere skill. One idea, a native version per
 | Find out what's working and why | `get_analytics` returns views, likes, comments, shares, saves and engagement per platform; the `analyze-my-posts` skill finds your winning hooks and formats |
 | Change or cancel a scheduled post | `update_post`, `cancel_post` |
 
-Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook Pages, Instagram (Business or Creator), TikTok, YouTube and Pinterest. Not supported: Stories, reply chains and polls, first comments, reading comments, and editing posts that are already live. Analytics covers TikTok, Instagram, YouTube and Facebook.
+Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook Pages, Instagram (Business or Creator), TikTok, YouTube and Pinterest. Also supported: Instagram and Facebook Stories, first comments, and threads on X, Threads and Bluesky. Not supported: polls, reading comments, and editing posts that are already live. Analytics covers TikTok, Instagram, YouTube and Facebook.
 
 ## Skills included
 
 | Skill | What it does |
 | --- | --- |
-| [`post-everywhere`](skills/post-everywhere/SKILL.md) | Turns one idea, draft, link or video into a native post for every connected platform, checked against each platform's limits and media rules, and sends them in one request. |
+| [`post-everywhere`](skills/post-everywhere/SKILL.md) | Turns one idea, draft, link or video into a native post for every platform, picks a video cover, and shows it all in one message. Say "post" and it goes out. Ask for a best time, an Instagram trial reel, "how did it do?" or "post the winner again" when you want them. |
 | [`content-calendar`](skills/content-calendar/SKILL.md) | Plans 1 to 4 weeks of posts across your platforms from your goals or a source to repurpose, then schedules them. |
 | [`hook-vault`](skills/hook-vault/SKILL.md) | Writes opening lines from 100 hook templates taken from real viral posts on TikTok, Reels, Shorts, LinkedIn and X. |
 | [`analyze-my-posts`](skills/analyze-my-posts/SKILL.md) | Finds which of your posts beat or missed your usual views, then discovers the hooks and formats behind them from your own posts, watching the videos when your agent can. |
