@@ -1,0 +1,42 @@
+{
+  "name": "postonce",
+  "version": "0.5.0",
+  "description": "Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and Pinterest: your agent writes a native post for each platform, sends it everywhere in one request, sets up autopost workflows between accounts and schedules content calendars, through each platform's official API.",
+  "author": {
+    "name": "PostOnce",
+    "url": "https://postonce.to"
+  },
+  "homepage": "https://github.com/postoncehq/postonce-skills",
+  "repository": "https://github.com/postoncehq/postonce-skills",
+  "license": "MIT",
+  "keywords": [
+    "postonce",
+    "autopost",
+    "crossposting",
+    "social-media",
+    "crosspost",
+    "cross-posting",
+    "schedule-posts",
+    "social-media-scheduler",
+    "content-calendar",
+    "linkedin",
+    "instagram",
+    "tiktok",
+    "youtube",
+    "x",
+    "twitter",
+    "threads",
+    "bluesky",
+    "facebook",
+    "pinterest",
+    "hooks",
+    "viral-video",
+    "mcp"
+  ],
+  "icon": "./.claude-plugin/icon.png",
+  "displayName": "PostOnce",
+  "privacyPolicyUrl": "https://postonce.to/privacy-policy",
+  "termsOfServiceUrl": "https://postonce.to/tos",
+  "supportUrl": "https://postonce.to/contact",
+  "documentationUrl": "https://postonce.to/integrations/claude-code"
+}
