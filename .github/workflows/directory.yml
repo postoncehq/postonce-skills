@@ -1,0 +1,41 @@
+name: Claude directory edition
+
+# Rebuilds the claude-directory branch, which the plugin's listing in the
+# Claude directory reads. It holds only the skills that need no scripts.
+# Runs after "Plugin version", so it picks up the new version number.
+on:
+  workflow_run:
+    workflows: ["Plugin version"]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: [".github/directory/**", ".github/workflows/directory.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: claude-directory
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: |
+          set -euo pipefail
+          python3 .github/directory/build.py "$RUNNER_TEMP/edition"
+          git worktree add "$RUNNER_TEMP/branch" -B claude-directory origin/claude-directory
+          rsync -a --delete --exclude .git "$RUNNER_TEMP/edition/" "$RUNNER_TEMP/branch/"
+          cd "$RUNNER_TEMP/branch"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "chore: directory edition from ${GITHUB_SHA::7}"
+          git push --quiet origin claude-directory
