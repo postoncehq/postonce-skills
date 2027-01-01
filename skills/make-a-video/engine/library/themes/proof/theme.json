@@ -9,14 +9,10 @@
   "captions"
  ],
  "pieceFonts": [
-  "500 20px \"Archivo\"",
-  "650 20px \"Archivo\"",
-  "750 20px \"Archivo\"",
-  "850 20px \"Archivo\"",
-  "500 20px \"Inter\"",
-  "650 20px \"Inter\"",
-  "750 20px \"Inter\"",
-  "850 20px \"Inter\""
+  "400 20px \"TikTok Sans\"",
+  "600 20px \"TikTok Sans\"",
+  "650 20px \"TikTok Sans\"",
+  "700 20px \"TikTok Sans\""
  ],
  "look": {
   "surface": "#0b0b0c",
@@ -25,10 +21,10 @@
   "line": "#d9d9d9",
   "accent": "#2f6bff",
   "accent2": "#22c55e",
-  "head": "Archivo",
-  "headWeight": 800,
-  "body": "Inter",
-  "mono": "Inter",
+  "head": "TikTok Sans",
+  "headWeight": 700,
+  "body": "TikTok Sans",
+  "mono": "TikTok Sans",
   "card": "flat",
   "radius": 30
  },
@@ -38,7 +34,7 @@
  },
  "frame": {
   "background": "#0b0b0c",
-  "headingFont": "Archivo",
+  "headingFont": "TikTok Sans",
   "headingColor": "#ffffff"
  }
 }

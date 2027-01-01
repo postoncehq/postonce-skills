@@ -18,21 +18,21 @@
    "name": "number",
    "group": "All",
    "piece": "overlays/number",
-   "description": "One real number with what it is. Counts up when it is a plain number."
+   "description": "One real number with what it is. It never counts up: a number on its way is a wrong number. \"full\": true fills the frame with it."
   },
   {
    "id": "photo",
    "name": "photo",
    "group": "All",
    "piece": "overlays/photo",
-   "description": "A REAL picture or screenshot in the top part of the frame. \"look\": [x, y, w, h] (parts of the picture, 0 to 1) moves in on a detail at \"at\". \"label\": what it is."
+   "description": "A REAL picture or screenshot in the top part of the frame. \"look\": [x, y, w, h] (parts of the picture, 0 to 1) moves in on a detail at \"at\". \"label\": what it is. \"title\": the promise, large above it. \"full\": true fills the frame. \"stack\": 2 or 3 fills it with the parts of a wide picture, such as a video call, one above the other."
   },
   {
    "id": "words",
    "name": "words",
    "group": "Word",
    "piece": "overlays/words",
-   "description": "A headline of up to three lines, for the first seconds or a list. White, heavy, no box: put it over a dark or plain part of the picture, or set \"card\": true."
+   "description": "A headline of up to three lines, for the first seconds or a list. White, no box: put it over a dark or plain part of the picture, or set \"card\": true."
   }
  ]
 }

@@ -20,7 +20,7 @@ Don't ask what you can see. A clip of the user talking means **talking**. An app
 | --- | --- | --- |
 | Drawn (faceless) | `paper`: hand-drawn, a small character | `video setup script` |
 | Demo | `night`: dark, clean screens and real logos | `video setup script` |
-| Talking | `proof`: their face, with real pictures above | `video setup talking` |
+| Talking | `proof`: their face, with real pictures above them or filling the screen | `video setup talking` |
 
 Before the first setup, say it once: **"I need to install the video tools, about 1 GB, one time. OK?"** Wait for the yes. For a script video with the user's own recording, run both setups.
 
@@ -28,7 +28,7 @@ Before the first setup, say it once: **"I need to install the video tools, about
 
 Ask for everything missing in **one** message, and offer to go on without it:
 
-- **Their real pictures**: screenshots, photos, their logo. This decides how good the video is. A real screenshot beats anything drawn.
+- **Their real pictures**: screenshots, photos, their logo. For a talking video also short clips, such as a screen recording or them at work. This decides how good the video is. A real screenshot beats anything drawn.
 - **Their voice** (script videos): a phone recording of the script is best. Or the free voice, English only sounds best. Say it's a computer voice.
 
 Never invent proof. Numbers, messages, reviews and results on screen are the user's real ones. For made-up example posts, set `"example": true`, and a small tag says so. That also goes for a made-up "Posted" or a made-up schedule.
@@ -53,7 +53,7 @@ What makes these good:
 1. `video cut <name> <clip>` cuts long pauses, stutters and repeated takes, prints the words, and lists what it cut. The first time takes a few minutes. The original clip is never changed.
 2. **Read the words.** Fix names and wrong words with `"fix": {"what it wrote": "what was said"}`, and add missing full stops the same way. If you aren't sure of a name, ask.
 3. Something said twice is still there, or something good is gone? Use `"drop"` or `"keep"` and cut again. See [references/talking.md](references/talking.md).
-4. Go through the words and place their real pictures **when they are talked about**. Something new every 3 to 5 seconds, most of all in the first 5.
+4. Go through the words and place their real pictures **when they are talked about**. Something new every 3 to 5 seconds, most of all in the first 5. Let about half fill the screen (`full`, `stack`, `clip`), the rest sit above them.
 5. `video look <name>`, open it, fix it, show it, then `video make <name>` after the yes.
 
 **Never change what they said.** Cutting is fine. Joining words from different places into a sentence they never said is not.
@@ -62,7 +62,7 @@ What makes these good:
 
 `make` checks the size, sound, captions and covered areas. Fix every FAIL and make it again. A WARN is something to look at: if a caption is right and it only misheard a name, leave it. Then look at the check picture it names, and send the video with one line on what you'd still improve.
 
-Then ask one thing: **"Want to change anything, or post it?"** To change something, edit `video.json` and run `look` and `make` again. A changed sentence needs `voice` again. To post, use `post-everywhere`. Don't post without a yes.
+Then ask one thing: **"Want to change anything, or post it?"** To change something, edit `video.json` and run `look` and `make` again. The new video gets the next number, such as `name-2.mp4`; the old one stays. A changed sentence needs `voice` again. To post, use `post-everywhere`. Don't post without a yes.
 
 Only promise a comment word ("Comment GUIDE") when the user really sends something back. PostOnce doesn't send those messages for them.
 

@@ -24,7 +24,7 @@ let v; try { v = json(at('video.json')); } catch (e) { stop(`video.json is not v
 const talking = Boolean(v.clip || v.pictures), look = v.look ?? (talking ? 'proof' : 'paper'), problems = [], notes = [];
 const cat = talking ? 'overlays' : 'scenes', folder = join(root, 'library/themes', look, cat, 'pieces');
 if (!existsSync(folder)) stop(`"look": "${look}" does not fit this video. A script video uses paper or night; a talking video uses proof.`);
-const shows = readdirSync(folder).map(f => f.slice(0, -3));
+const shows = [...readdirSync(folder).map(f => f.slice(0, -3)), ...(talking ? ['clip'] : [])];
 
 /** A picture the user named: a file beside video.json, or "app:instagram" for a social app's logo. */
 function picture(p, where) {
@@ -79,20 +79,44 @@ function talk() {
     // Under a picture the speaker stays where they already are, unless their head or chin would be cut or covered.
     seat = +((Math.max(830 + tall * .72 + 40, Math.min(1400 - tall / 2, centre)) - 830) / 1090).toFixed(3),
     // A new caption starts after a comma, and where a new sentence begins without a full stop.
-    breaks = words.map((w, i) => i && (/[,:;]$/.test(words[i - 1].text) || /^[A-Z](?!['’]|$)/.test(w.text) && w.start - words[i - 1].end > .3) ? i : 0).filter(Boolean), layouts = [{at: 0, to: 'full', ramp: 0}], overlays = [], sounds = []; let from = 0;
+    breaks = words.map((w, i) => i && (/[,:;]$/.test(words[i - 1].text) || /^[A-Z](?!['’]|$)/.test(w.text) && w.start - words[i - 1].end > .3) ? i : 0).filter(Boolean), layouts = [{at: 0, to: 'full', ramp: 0}], overlays = [], sounds = [], clips = [], size = f => (spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'default=nw=1:nk=1', f], {encoding: 'utf8'}).stdout ?? '').trim().split('\n').map(Number),
+    // Above the speaker (a card in the split screen), or over the whole frame.
+    above = x => x.show === 'photo' && !x.full && !x.stack; let from = 0;
   const list = (v.pictures ?? []).map((x, i) => { const where = `Picture ${i + 1}`; if (!shows.includes(x.show)) problems.push(`${where}: no "${x.show}". There is: ${shows.join(', ')}.`); const start = when(x.from ?? 0, words, where, from); from = Math.max(from, start); const stopAt = x.to != null ? when(x.to, words, where + ' "to"', start + .01) : null; return {x, where, start, stopAt}; });
   list.forEach(({x, where, start, stopAt}, i) => {
     const next = list[i + 1]?.start ?? end, to = Math.min(stopAt ?? start + 3.2, next, end), dur = +(to - start).toFixed(3); if (dur < .7) { problems.push(`${where} is only on screen for ${dur} s.`); return; }
     if (dur > 6) notes.push(`${where} stays for ${dur} s. Move inside it with "look", or use two.`);
+    if (x.show === 'clip') {
+      const f = x.file ? resolve(dir, x.file) : null; if (!f || !existsSync(f)) { problems.push(`${where}: no clip at ${x.file}. "clip" needs "file".`); return; }
+      const [w, h, long] = size(f), skip = Number(x.start ?? 0); if (!w || !long) { problems.push(`${where}: ${x.file} is not a video.`); return; } if (skip + dur > long + .05) { problems.push(`${where} needs ${dur} s, but ${x.file} has ${Math.max(0, long - skip).toFixed(1)} s from there.`); return; }
+      clips.push({f, stamp: statSync(f).mtimeMs, start, to, skip, tall: h / w > 1.3, over: next - to < .12 && list[i + 1] && !above(list[i + 1].x) && (list[i + 1].x.full || list[i + 1].x.stack) ? .1 : -.001}); return;
+    }
+    if (x.show === 'photo' && x.img && !x.img.startsWith('app:') && existsSync(resolve(dir, x.img))) { const [w] = size(resolve(dir, x.img)), need = x.stack ? 500 * x.stack : 600; if ((x.full || x.stack) && w < need) notes.push(`${where} is only ${w} px wide, so it looks soft over the whole frame. Use a larger one, or put it above the speaker.`); }
+    if (x.img && list.slice(0, i).some(o => o.x.img === x.img)) notes.push(`${where} shows ${x.img} again. A new picture holds people better.`);
     const near = words.filter(w => w.start >= start - .01 && w.start < to).map(w => ({...w, start: w.start - start})), pr = props(x, near, where, ['show', 'from', 'to']);
-    const meets = next - to < .12 && i + 1 < list.length; if (start < .05) pr.now = true; if (meets) pr.cut = true; overlays.push({piece: `overlays/${x.show}`, start, end: to, props: {...pr, brand, dur}}); sounds.push(...heard(x.show, 0, start));
-    const tall = x.show === 'photo', prev = list[i - 1], joined = prev && overlays.at(-2) && Math.abs(overlays.at(-2).end - start) < .12 && prev.x.show === 'photo';
-    if (tall) { if (!joined) { const box = {at: start, x: 0, y: 830, width: 1080, height: 1090, radius: 0, ramp: 0, focus: 1, face: [.5, seat], backdrop: v.backdrop ?? '#0d0e12'}; if (start < .05) layouts[0] = {...box, at: 0}; else layouts.push(box); } const n = list[i + 1]; if (!(n && n.x.show === 'photo' && Math.abs(n.start - to) < .12) && to < end - .1) { layouts.push({at: to, to: 'full', ramp: 0}); } }
+    const meets = next - to < .12 && i + 1 < list.length; if (start < .05) pr.now = true; if (meets) pr.cut = true; overlays.push({piece: `overlays/${x.show}`, start, end: to, ...(x.full || x.stack ? {cutaway: true, region: {x: 0, y: 0, width: 1080, height: 1920}, sound: false} : {}), props: {...pr, brand, dur}}); sounds.push(...heard(x.show, 0, start));
+    const tall = above(x), prev = list[i - 1], joined = prev && overlays.at(-2) && Math.abs(overlays.at(-2).end - start) < .12 && above(prev.x);
+    if (tall) { if (!joined) { const box = {at: start, x: 0, y: 830, width: 1080, height: 1090, radius: 0, ramp: 0, focus: 1, face: [.5, seat], backdrop: v.backdrop ?? 'blur'}; if (start < .05) layouts[0] = {...box, at: 0}; else layouts.push(box); } const n = list[i + 1]; if (!(n && above(n.x) && Math.abs(n.start - to) < .12) && to < end - .1) { layouts.push({at: to, to: 'full', ramp: 0}); } }
   });
   const cuts = (edl.cuts ?? []).map(c => c.at ?? c).filter(t => typeof t === 'number'), marks = [0, ...cuts.filter((t, i) => t - (cuts[i - 1] ?? 0) > 1), end], zooms = []; let last = 0;
   marks.slice(0, -1).forEach((t, i) => { if (i % 2) zooms.push({start: t, end: marks[i + 1], scale: 1.12, rampIn: 0, rampOut: 0}); }); void last;
-  let gap = 0, b = 0; for (const o of [...overlays, {start: end, end}]) { if (o.start - b > 7) gap++; b = o.end; } if (gap) notes.push(`${gap} stretch(es) of over 7 s with no picture. Fine if you want it calm; else add real proof there.`);
-  save(at('storyboard.json'), {title: v.title ?? name, language: v.language ?? 'en-US', theme: look, captions: look, footage: {file: 'footage.mp4', duration: end}, zooms, effects: [], transitions: [], layouts, overlays, sounds, captionPlacement: 'fixed', captionTrack: [], captionBreaks: breaks});
+  // The last words get a slow move closer, so the video ends on purpose.
+  if (list[0] && list[0].start < .1 && above(list[0].x) && !list[0].x.title) notes.push('The first frame has no headline. Add "title" to picture 1: the promise in up to 6 words, such as "1 call → $5,000".');
+  const busy = [...overlays, ...clips.map(c => ({start: c.start, end: c.to}))].sort((a, b) => a.start - b.start), calm = Math.max(busy.at(-1)?.end ?? 0, end - 4), trim = (a, b) => { for (const z of [...zooms]) if (z.start < b && z.end > a) { zooms.splice(zooms.indexOf(z), 1); if (a - z.start > .3) zooms.push({...z, end: a}); if (z.end - b > .3) zooms.push({...z, start: b}); } };
+  if (end - calm > 1.2) { trim(calm, end); zooms.push({start: calm, end, scale: 1.14, rampIn: end - calm, rampOut: 0}); }
+  clips.forEach(c => trim(c.start, c.to)); zooms.sort((a, b) => a.start - b.start);
+  if (list.filter(o => above(o.x)).length > 3 && !list.some(o => o.x.full || o.x.stack || o.x.show === 'clip')) notes.push('Every picture is above the speaker. Let two or three fill the frame: "full": true, or "stack": 2 for a video call.');
+  let gap = 0, b = 0; for (const o of [...busy, {start: end, end}]) { if (o.start - b > 7) gap++; b = o.end; } if (gap) notes.push(`${gap} stretch(es) of over 7 s with no picture. Fine if you want it calm; else add real proof there.`);
+  save(at('storyboard.json'), {title: v.title ?? name, language: v.language ?? 'en-US', theme: look, captions: look, clipsAt: clips.map(c => +((c.start + c.to) / 2).toFixed(2)), footage: {file: withClips(clips), duration: end}, zooms, effects: [], transitions: [], layouts, overlays, sounds, captionPlacement: 'fixed', captionTrack: [], captionBreaks: breaks});
+}
+/** The user's own clips over the whole frame, under the same voice: a copy of the footage with them laid in. */
+function withClips(clips) {
+  if (!clips.length) return 'footage.mp4';
+  const out = 'footage-clips.mp4', key = JSON.stringify([statSync(at('footage.mp4')).mtimeMs, clips]), mark = at('edit/clips.txt'); if (existsSync(at(out)) && existsSync(mark) && readFileSync(mark, 'utf8') === key) return out;
+  if (problems.length) return 'footage.mp4';
+  const fit = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', chain = clips.map((c, i) => { const head = `[${i + 1}:v]fps=30,setpts=PTS-STARTPTS+${c.start}/TB`; return (c.tall ? `${head},${fit},setsar=1[c${i}]` : `${head},split[a${i}][b${i}];[a${i}]${fit},boxblur=40:2,eq=brightness=-.25,setsar=1[d${i}];[b${i}]scale=1080:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[e${i}];[d${i}][e${i}]overlay=(W-w)/2:780-h/2[c${i}]`) + `;[${i ? 'v' + i : '0:v'}][c${i}]overlay=eof_action=pass:enable='between(t,${(c.start - .001).toFixed(3)},${(c.to + c.over).toFixed(3)})'[v${i + 1}]`; });
+  const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', at('footage.mp4'), ...clips.flatMap(c => ['-ss', String(c.skip), '-t', String(+(c.to - c.start + .2).toFixed(3)), '-i', c.f]), '-filter_complex', chain.join(';'), '-map', `[v${clips.length}]`, '-map', '0:a', '-c:v', 'libx264', '-crf', '16', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', at(out)], {encoding: 'utf8'});
+  if (r.status) stop('Could not lay in the clips: ' + (r.stderr ?? '').slice(-600)); writeFileSync(mark, key); return out;
 }
 /** Names a transcriber gets wrong: "fix": {"post ones": "PostOnce"} changes the words, never the sound. */
 function fixNames() {
@@ -118,10 +142,10 @@ if (cmd === 'cut') {
     for (let i = 0; i + want.length <= W.length; i++) if (want.length && want.every((w, j) => plain(W[i + j].text) === w) && !--k) return `${i}-${i + want.length - 1}`; problems.push(`"${x}" is not said in the clip.`); return null; }).filter(Boolean).join(','); };
   if (!existsSync(raw) && (v.drop?.length || v.keep?.length)) run('cut.mjs', [name, clip], true);
   const drop = v.drop?.length ? spots(v.drop) : '', keep = v.keep?.length ? spots(v.keep) : ''; report();
-  console.log('Listening and cutting. A few minutes the first time, then faster.'); run('cut.mjs', [name, clip, ...(drop ? ['--drop', drop] : []), ...(keep ? ['--keep', keep] : [])], true);
+  console.log('Listening and cutting. A few minutes the first time, longer when the computer is busy. Nothing is printed until it is done.'); run('cut.mjs', [name, clip, ...(drop ? ['--drop', drop] : []), ...(keep ? ['--keep', keep] : [])], true);
   run('footage.mjs', [name, at('edit/clean.mp4'), at('edit/words.json'), '--theme', 'proof'], true); fixNames();
   console.log('\nWhat is said now:'); const W = json(at('words.json')).words; let line = ''; for (const w of W) { line += (line ? ' ' : w.start.toFixed(1) + 's  ') + w.text; if (/[.!?]$/.test(w.text)) { console.log(line); line = ''; } } if (line) console.log(line);
-  const gone = (json(at('edit/edl.json')).removed ?? []).filter(g => !/editor/.test(g.reason)), scan = json(at('edit/edl.json')).scan ?? {}; for (const x of scan.pauses ?? []) notes.push(`Quiet for ${x.seconds.toFixed(1)} s at ${x.from.toFixed(1)} s, after "${x.afterText}".`); for (const x of scan.sounds ?? []) notes.push(`A sound that is no word at ${x.from.toFixed(1)} s (a breath or a click?).`); if (gone.length) console.log('\nCut out by itself (to bring one back, put its words in "keep"):\n' + gone.map(g => `${g.from.toFixed(1)}s  "${g.text}" (${g.reason})`).join('\n'));
+  const gone = (json(at('edit/edl.json')).removed ?? []).filter(g => !/editor/.test(g.reason)), scan = json(at('edit/edl.json')).scan ?? {}; for (const x of scan.pauses ?? []) notes.push(`Quiet for ${x.seconds.toFixed(1)} s at ${x.from.toFixed(1)} s, after "${x.afterText}".`); for (const x of scan.sounds ?? []) notes.push(`A sound that is no word at ${x.from.toFixed(1)} s (a breath or a click?).`); if (gone.length) console.log('\nCut out by itself (to bring one back, put its words in "keep"):\n' + gone.map(g => `${g.from.toFixed(1)}s  "${g.text}" (${g.reason})`).join('\n')); else console.log('\nNo mistakes or repeats were cut, only pauses.');
   report();
 } else if (cmd === 'voice') {
   script(false); report(); const rec = rest[0] ?? (v.voice && v.voice !== 'free' ? resolve(dir, v.voice) : null);
@@ -133,7 +157,7 @@ if (cmd === 'cut') {
   if (cmd === 'make') { console.log('Making the video. This takes one to five minutes.'); const r = spawnSync(process.execPath, [join(root, 'pipeline/make.mjs'), name, ...rest], {cwd: root, encoding: 'utf8', maxBuffer: 1 << 28}), said = (r.stdout ?? '') + (r.stderr ?? ''), told = said.split(/[\r\n]+/).filter(l => /^\s*(PASS|FAIL|WARN|fix:|Sheet)/.test(l)); console.log((told.length ? told : said.split(/[\r\n]+/).slice(-30)).join('\n')); if (existsSync(at('out/cut.mp4'))) console.log(`\nThe video: ${at('out/cut.mp4')}`); if (r.status) stop('It is made, but fix each FAIL above and make it again.'); }
   else {
     const sb = json(at('storyboard.json'));
-    if (talking) { const t = [0.05, ...sb.overlays.map(o => +(o.start + Math.min((o.end - o.start) * .75, 1.6)).toFixed(2)), sb.footage.duration - .2]; run('frames.mjs', [name, ...t.map(String), '--scale', '0.35', '--no-check'], true); sheet(readdirSync(at('out/frames')).filter(x => /\.(png|jpg)$/.test(x) && x !== 'sheet.jpg').map(x => at('out/frames/' + x)).sort((a, b) => parseFloat(/[\d.]+/.exec(a.split('/').at(-1))[0]) - parseFloat(/[\d.]+/.exec(b.split('/').at(-1))[0]))); console.log(at('out/look.jpg')); }
+    if (talking) { const t = [0.05, ...(sb.clipsAt ?? []), ...sb.overlays.map(o => +(o.start + Math.min((o.end - o.start) * .75, 1.6)).toFixed(2)), sb.footage.duration - .2]; run('frames.mjs', [name, ...t.map(String), '--scale', '0.35', '--no-check'], true); sheet(readdirSync(at('out/frames')).filter(x => /\.(png|jpg)$/.test(x) && x !== 'sheet.jpg').map(x => at('out/frames/' + x)).sort((a, b) => parseFloat(/[\d.]+/.exec(a.split('/').at(-1))[0]) - parseFloat(/[\d.]+/.exec(b.split('/').at(-1))[0]))); console.log(at('out/look.jpg')); }
     else {
       const said = run('stills.mjs', [name], true), f = readdirSync(at('out/review')).filter(x => /^\d.*\.jpg$/.test(x)).sort(); [...new Set(said.split('\n').filter(l => /FAIL|WARN/.test(l)))].forEach(l => console.log(l.trim()));
       sheet(f.map(x => at('out/review/' + x)));

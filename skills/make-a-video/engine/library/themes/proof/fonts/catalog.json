@@ -6,30 +6,17 @@
  ],
  "items": [
   {
-   "id": "archivo",
-   "family": "Archivo",
-   "name": "Archivo",
+   "id": "tiktok-sans",
+   "family": "TikTok Sans",
+   "name": "TikTok Sans",
    "group": "All",
-   "file": "../../../_shared/fonts/Archivo-Variable.ttf",
+   "file": "../../../_shared/fonts/TikTokSans-Variable.ttf",
    "weights": [
-    100,
+    300,
     900
    ],
    "license": "OFL-1.1",
-   "licenseFile": "../../../_shared/fonts/archivo-LICENSE.txt"
-  },
-  {
-   "id": "inter",
-   "family": "Inter",
-   "name": "Inter",
-   "group": "All",
-   "file": "../../../_shared/fonts/Inter-Variable.ttf",
-   "weights": [
-    100,
-    900
-   ],
-   "license": "OFL-1.1",
-   "licenseFile": "../../../_shared/fonts/inter-LICENSE.txt"
+   "licenseFile": "../../../_shared/fonts/tiktok-sans-LICENSE.txt"
   }
  ]
 }
