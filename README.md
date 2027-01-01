@@ -56,6 +56,7 @@ Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook 
 | [`help-me-post`](skills/help-me-post/SKILL.md) | For when you don't know what to post. Looks at what you do and what worked before, gives you three ideas, writes the one you pick and gets it ready to post. |
 | [`my-voice`](skills/my-voice/SKILL.md) | Learns how you write from your own past posts and saves it, so later posts sound like you. Also rewrites any text in your voice. |
 | [`make-a-video`](skills/make-a-video/SKILL.md) | Makes a finished vertical video on your computer: a drawn video from a script, your talking clip cut and captioned with your own proof on screen, or a product demo. Free, with a free voice included. |
+| [`make-a-carousel`](skills/make-a-carousel/SKILL.md) | Turns an idea, a post or your photos into finished slides for Instagram, TikTok, LinkedIn, Facebook or Threads, in your colour and one of three looks. Makes the pictures on your computer, for free. |
 | [`make-one-like-this`](skills/make-one-like-this/SKILL.md) | Finds out why a Reel, TikTok or Short you like works, then writes your own version to film. |
 | [`long-to-posts`](skills/long-to-posts/SKILL.md) | Turns one long video, podcast, blog post or newsletter into several short posts, and finds the best moments to cut as clips. |
 | [`video-check`](skills/video-check/SKILL.md) | Checks a finished video before you post it: sound, a slow start, words hidden behind the app's buttons, typos and shape. Fixes what it can in a copy. |
@@ -66,6 +67,15 @@ Platforms: LinkedIn (profiles and company pages), X, Threads, Bluesky, Facebook 
 | [`broll-finder`](skills/broll-finder/SKILL.md) | Turns your camera roll into a library your AI can edit from. Finds B-roll in your own videos, or labels the clips you already have, by subject, feeling (happy, sad, inspired, achievement and more) and the script lines each one suits. Runs on your computer with ffmpeg and Python, no PostOnce account needed. |
 | [`trial-reel-variations`](skills/trial-reel-variations/SKILL.md) | Turns one video into several really different versions for Instagram trial reels, from footage you already have. Swaps in unused takes and B-roll, gives each version its own hook and caption, measures how much footage repeats, then spaces them out as trial reels and learns from your results. Making the videos runs on your computer with ffmpeg and Python. |
 | [`postonce`](skills/postonce/SKILL.md) | The publishing workflow: pick accounts, upload media, schedule, set up automatic crossposting, confirm delivery and recover without duplicate posts. |
+
+### Make a carousel
+
+```
+You:    Make a carousel about why receipts fade.
+Agent:  Used the make-a-carousel skill. It writes the slides, draws them in
+        your colour and shows you all of them with a caption.
+You:    Turn these six photos into a TikTok slideshow.
+```
 
 ### Make a video without an editor
 
@@ -161,6 +171,7 @@ Step-by-step: [Claude Code](https://postonce.to/integrations/claude-code?utm_sou
 - Media files you upload go straight to PostOnce's file storage through a short-lived signed upload link, then publish from there. Uploaded media is publicly reachable so the platforms can fetch it.
 - PostOnce stores your posts, media and connected account names so it can schedule them and show your publishing history. You can disconnect accounts and revoke access at any time in [PostOnce preferences](https://postonce.to/dashboard/preferences?utm_source=github&utm_campaign=skills).
 - `broll-finder` works on your computer. The small stills it takes are seen by the AI model your agent uses, after you agree. Nothing from it goes to PostOnce unless you ask to post a video. Its optional search for clips you are in compares faces on your computer only, is off until you turn it on, and can be deleted with one command.
+- `make-a-carousel` draws the slides on your computer. Your AI model sees the pictures you give it and the finished slides.
 - `make-a-video`, `make-one-like-this` and `video-check` work on your computer. Your AI model sees still pictures and the words from your video. `make-a-video` downloads its tools once from their public sources.
 - `my-voice` saves what it learned in `~/.postonce/voice.md` on your computer, or in your app's own memory. You can read, change or delete it.
 - The skills themselves run in your agent and send nothing anywhere else. The hook vault and viral formats data ship inside the plugin.

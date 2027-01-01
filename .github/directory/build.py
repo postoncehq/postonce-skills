@@ -19,7 +19,7 @@ ROOT = HERE.parents[1]
 SKILLS = ['postonce', 'post-everywhere', 'help-me-post', 'my-voice', 'long-to-posts',
           'content-calendar', 'hook-vault', 'analyze-my-posts', 'viral-formats']
 # These run scripts on the user's computer, so they stay in the full plugin only.
-FULL_ONLY = ['broll-finder', 'make-a-video', 'make-one-like-this', 'trial-reel-variations', 'video-check']
+FULL_ONLY = ['broll-finder', 'make-a-carousel', 'make-a-video', 'make-one-like-this', 'trial-reel-variations', 'video-check']
 
 DESCRIPTION = (
     'Crosspost and autopost to LinkedIn, X, Threads, Bluesky, Facebook, Instagram, TikTok, YouTube and '
