@@ -161,7 +161,8 @@ export async function combineFootage(project, storyboard, scale, {only = null, s
   // With "layouts", the clip's windows for every frame (null where it simply fills the frame).
   const layout = timeline.layouts ? Array.from({length: frames}, (_, i) => windowsAt(storyboard, timeline.track, i / fps, timeline.format)) : null;
   const accents = [...new Set(timeline.events.map(e => e.theme).filter(Boolean))].map(themeDir), footage = join(dir, storyboard.footage.file);
-  const plan = {themeDir: themeDir(), accentThemeDirs: accents, fps, frames, width: W, height: H, formatWidth: width, footage,
+  const stand = storyboard.stand ? {...storyboard.stand, footage: join(dir, storyboard.stand.footage), masks: storyboard.stand.masks && join(dir, storyboard.stand.masks)} : null;
+  const plan = {stand, themeDir: themeDir(), accentThemeDirs: accents, fps, frames, width: W, height: H, formatWidth: width, footage,
     // a style's grade ("style" in the storyboard, library/_shared/style.js) takes the place of the theme's look
     look: readStyle(storyboard)?.grade ? {name: 'style_grade', amount: 1, props: readStyle(storyboard).grade} : storyboard.footage.look ?? null, events: timeline.events, layout, zoom: Array.from({length: frames}, (_, i) => { const z = zoomAt(storyboard, timeline.track, i / fps); return [z.scale, z.cx, z.cy]; })};
   const draw = (wanted, total = wanted.length) => drawFrames({wanted, keys, store, noCache, jobs, quiet: Boolean(only), total, layers: frame => ['', ...(under[frame] ? ['.u'] : []), ...(person[frame] ? ['.p'] : [])], open: () => openDraft(project, {width, height, scale, transparent: true}),
@@ -198,9 +199,10 @@ export async function combineFootage(project, storyboard, scale, {only = null, s
   const accentNames = accents.map(dir => relative(root, dir));
   const engine = fx ? sha([W, H, fps, width, storyboard.footage.file, fileStamp(footage), plan.look, plan.look && fxStamp(plan.look.name), fx.base, accentNames])
     : sha([W, H, fps, width, storyboard.footage.file, fileStamp(footage), plan.look, passStamp(['pipeline/composite.py', 'library/_shared/effects_engine.py', 'library/_shared/lighting.py', 'library/_shared/signature.py', 'library/_shared/signature_kit.py'], [themeDir(), ...accents]), accentNames]);
+  const standing = i => storyboard.stand?.spans.some(([a, b]) => a <= i && i < b) ? [{...storyboard.stand, spans: null}, fileStamp(stand.footage), passStamp(['pipeline/composite.py'], [])] : null;
   const chunks = Array.from({length: Math.ceil(frames / SIZE)}, (_, n) => {
     const first = n * SIZE, end = Math.min(frames, first + SIZE), made = [];
-    for (let i = first; i < end; i++) made.push([i, keys[i], under[i], layout ? layout[i] : plan.zoom[i], timeline.events.filter(e => e.start <= i && i < e.end).map(e => [e, fxStamp(e.effect)])]);
+    for (let i = first; i < end; i++) made.push([i, keys[i], ...(standing(i) ?? []), under[i], layout ? layout[i] : plan.zoom[i], timeline.events.filter(e => e.start <= i && i < e.end).map(e => [e, fxStamp(e.effect)])]);
     const key = sha([engine, made]);
     return {n, first, end, key, file: chunkStore.path(key)};
   });

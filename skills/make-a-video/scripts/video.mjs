@@ -23,12 +23,18 @@ if (!['setup', 'new', 'cut', 'voice', 'look', 'make'].includes(cmd)) stop(readFi
 if (cmd !== 'setup' && !/^[a-z0-9-]+$/.test(name ?? '')) stop('Give the video a short name: lowercase letters, numbers and dashes.');
 
 // A newer skill brings a newer engine. Only the engine's own folders are replaced: never the projects or the tools.
-if (!existsSync(mark) || readFileSync(mark, 'utf8') !== version) {
+const old = () => !existsSync(mark) || readFileSync(mark, 'utf8') !== version, busy = join(home, '.updating');
+if (old()) {
   mkdirSync(home, {recursive: true});
+  // Two commands at once: the second waits for the first. A lock older than a minute was left by a run that was stopped.
+  for (;;) { try { mkdirSync(busy); break; } catch { try { if (Date.now() - statSync(busy).mtimeMs > 60000) { rmSync(busy, {recursive: true, force: true}); continue; } } catch { continue; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); } }
+    if (old()) {
   for (const part of ['library', 'pipeline', 'dashboard', 'settings', 'video.mjs', 'package.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) {
     const to = join(home, part), next = to + '.new'; rmSync(next, {recursive: true, force: true}); cpSync(join(engine, part), next, {recursive: true}); rmSync(to, {recursive: true, force: true}); renameSync(next, to);
   }
   writeFileSync(mark, version);
+  }
+  rmSync(busy, {recursive: true, force: true});
 }
 const project = join(home, 'projects', name ?? '');
 if (cmd === 'new') { mkdirSync(project, {recursive: true}); console.log(`${project}\nPut video.json here.${existsSync(join(project, 'video.json')) ? ' There is one already: change it, or use another name.' : ''}`); process.exit(); }

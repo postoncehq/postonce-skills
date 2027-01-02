@@ -1,6 +1,6 @@
 import {root, h, UI, INK, DIM, CARD, inOut, esc, list, wrap, pictures, times, span, back, set} from '../../kit.js';
 // Real messages, word for word: [{from, text}]. Never write one the user did not give.
-export const meta = {duration: 3};
+export const meta = {duration: 3, live: true};
 export const defaults = {messages: [{from: '', text: 'Hello'}], dur: 3, y: 250};
 export async function mount(el, p) {
   p = {...defaults, ...p}; const M = list(p.messages).slice(0, 3), r = root(el), at = times(p.at, M.length, p.dur, 0), all = h(r, {inset: 0}); let y = p.y; await pictures(M.map(m => m.img));

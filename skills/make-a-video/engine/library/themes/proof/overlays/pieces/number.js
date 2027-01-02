@@ -1,6 +1,6 @@
 import {root, plate, h, HEAD, UI, fit, inOut, esc, set, CARD, span, ease} from '../../kit.js';
 // One real number with what it is. It never counts up: a number on its way is a wrong number. "full": true fills the frame with it.
-export const meta = {duration: 2};
+export const meta = {duration: 2, live: true};
 export const defaults = {value: '1', label: '', dur: 2, y: 250};
 export function mount(el, p) {
   p = {...defaults, ...p}; const r = root(el), v = String(p.value);

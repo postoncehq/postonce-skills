@@ -1,6 +1,6 @@
 ---
 name: make-a-video
-description: Make a finished vertical video (Reel, TikTok, Short) on the user's own computer, for free. Three kinds - a drawn video from a script with no camera (faceless), a talking video cut and captioned from the user's own clip with real proof on screen, and a product demo. Use for "make a video about this", "turn this script into a video", "edit my talking video", "add captions and cut the pauses", "make a faceless video", "make a demo of my app". To write a script like a video they show you, use make-one-like-this first. To check a finished video, use video-check.
+description: Make a finished vertical video (Reel, TikTok, Short) on the user's own computer, for free. Three kinds - a drawn video from a script with no camera (faceless), a talking video cut and captioned from the user's own clip with real proof on screen (also as a reaction, in front of a post or article like a green screen), and a product demo. Use for "make a video about this", "turn this script into a video", "edit my talking video", "add captions and cut the pauses", "make a reaction video", "green screen me over this post", "make a faceless video", "make a demo of my app". To write a script like a video they show you, use make-one-like-this first. To check a finished video, use video-check.
 metadata:
   author: PostOnce
   version: "0.1.0"
@@ -20,7 +20,7 @@ Don't ask what you can see. A clip of the user talking means **talking**. An app
 | --- | --- | --- |
 | Drawn (faceless) | `paper`: hand-drawn, a small character | `video setup script` |
 | Demo | `night`: dark, clean screens and real logos | `video setup script` |
-| Talking | `proof`: their face, with real pictures above them or filling the screen | `video setup talking` |
+| Talking | `proof`: their face, with real pictures above them, filling the screen, or behind them (a reaction) | `video setup talking` |
 
 Before the first setup, say it once: **"I need to install the video tools, about 1 GB, one time. OK?"** Wait for the yes. For a script video with the user's own recording, run both setups.
 
@@ -51,16 +51,17 @@ What makes these good:
 ## 4. Talking videos
 
 1. `video cut <name> <clip>` cuts long pauses, stutters and repeated takes, prints the words, and lists what it cut. The first time takes a few minutes. The original clip is never changed.
-2. **Read the words.** Fix names and wrong words with `"fix": {"what it wrote": "what was said"}`, and add missing full stops the same way. If you aren't sure of a name, ask.
+2. **Read the words.** Fix names and wrong words with `"fix": {"what it wrote": "what was said"}`, and add missing full stops the same way. If you aren't sure of a name, ask. If they said to just make it, use your best guess and name it when you send the video.
 3. Something said twice is still there, or something good is gone? Use `"drop"` or `"keep"` and cut again. See [references/talking.md](references/talking.md).
 4. Go through the words and place their real pictures **when they are talked about**. Something new every 3 to 5 seconds, most of all in the first 5. Let about half fill the screen (`full`, `stack`, `clip`), the rest sit above them.
-5. `video look <name>`, open it, fix it, show it, then `video make <name>` after the yes.
+5. **Reacting to a post, article or video?** Put it `behind` them from the first second, and mark the words they talk about. See "Reaction" in talking.md. No screenshot yet? Take one yourself if you can open the page, or ask for it.
+6. `video look <name>`, open it, fix it, show it, then `video make <name>` after the yes.
 
 **Never change what they said.** Cutting is fine. Joining words from different places into a sentence they never said is not.
 
 ## 5. Finish
 
-`make` checks the size, sound, captions and covered areas. Fix every FAIL and make it again. A WARN is something to look at: if a caption is right and it only misheard a name, leave it. Then look at the check picture it names, and send the video with one line on what you'd still improve.
+`make` checks the size, sound, captions and covered areas. Fix every FAIL and make it again. A WARN is something to look at: if a caption is right and it only misheard a name, leave it; a caption that is wrong goes in `fix`. Then look at the check picture it names, and send the video with one line on what you'd still improve.
 
 Then ask one thing: **"Want to change anything, or post it?"** To change something, edit `video.json` and run `look` and `make` again. The new video gets the next number, such as `name-2.mp4`; the old one stays. A changed sentence needs `voice` again. To post, use `post-everywhere`. Don't post without a yes.
 

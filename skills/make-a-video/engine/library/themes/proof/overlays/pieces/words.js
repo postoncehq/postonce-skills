@@ -1,6 +1,6 @@
 import {root, h, HEAD, inOut, esc, list, fit, times, set, span, back} from '../../kit.js';
 // A headline of up to three lines, for the first seconds or a list. White, no box: put it over a dark or plain part of the picture, or set "card": true.
-export const meta = {duration: 2};
+export const meta = {duration: 2, live: true};
 export const defaults = {text: 'Words', dur: 2, y: 250};
 export function mount(el, p) {
   p = {...defaults, ...p}; const r = root(el), L = list(p.text).slice(0, 3), sz = Math.min(...L.map(x => fit(x, 820, 64, HEAD, 500))), at = times(p.at, L.length, p.dur, 0), all = h(r, {inset: 0}), card = p.card !== false;

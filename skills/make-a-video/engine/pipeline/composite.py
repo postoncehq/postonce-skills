@@ -121,6 +121,62 @@ def behind_person(image, layer, index):
     if not alpha.any(): return image
     return lay_behind(image, person_mask(image, index), layer[:, :, :3], alpha)
 
+# ---------- the speaker in front of a picture or clip ("stand" in the plan) ----------
+stand = plan.get('stand')          # {footage, masks (a folder, or None: a rounded window), spans: [[first, end]], scale, dx, dy, window}
+_speaker = {'video': None, 'at': 0}
+def speaker_frame(index):
+    """Frame `index` of the clip as it was recorded (the footage of the plan may have another clip laid over it there)."""
+    s = _speaker
+    if s['video'] is None or s['at'] > index or index - s['at'] > 90:
+        if s['video'] is not None: s['video'].release()
+        s['video'] = cv2.VideoCapture(stand['footage']); s['video'].set(cv2.CAP_PROP_POS_FRAMES, index)
+        s['at'] = int(round(s['video'].get(cv2.CAP_PROP_POS_FRAMES)))
+        if s['at'] > index: s['video'].release(); s['video'] = cv2.VideoCapture(stand['footage']); s['at'] = 0
+    while s['at'] < index: s['video'].grab(); s['at'] += 1
+    ok, image = s['video'].read(); s['at'] += 1
+    return image if ok else None
+def in_front(image, index):
+    """Lay the speaker over the picture: cut out along their outline, or in a rounded window where there is no outline."""
+    who = speaker_frame(index)
+    if who is None: return image
+    H, W = who.shape[:2]; k = w / W; size = stand['scale'] * k
+    move = np.float32([[size, 0, stand['dx'] * unit], [0, size, stand['dy'] * unit]])
+    if stand.get('masks'):
+        mask = cv2.imread(str(Path(stand['masks']) / f'{index + 1:05d}.jpg'), cv2.IMREAD_GRAYSCALE)
+        if mask is None: return image
+        # A hole in the body that is there for a moment only (solid 5 frames before and 5 after) is a mistake: fill it.
+        around = [cv2.imread(str(Path(stand['masks']) / f'{index + 1 + d:05d}.jpg'), cv2.IMREAD_REDUCED_GRAYSCALE_2) for d in (-5, 5)]
+        if around[0] is not None and around[1] is not None:
+            low = min(mask.shape[0] - 2, int(mask.shape[0] * (stand['chin'] + .015)));          # below the chin: higher up it would catch the room beside a moving head
+            ramp = np.clip(np.arange(mask.shape[0] - low) / (.02 * mask.shape[0]), 0, 1)[:, None]; solid = cv2.resize(cv2.min(*around), (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_LINEAR); mask[low:] = cv2.max(mask[low:], (solid[low:] * ramp).astype(np.uint8))
+        mask = cv2.LUT(cv2.resize(mask, (W, H), interpolation=cv2.INTER_LINEAR), _STEEP)
+        # A hole inside them (a dark shirt against a dark room) is filled; a real gap, such as under an arm, is larger and stays.
+        rings, kin = cv2.findContours((mask > 200).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        for ring, k4 in zip(rings, kin[0] if kin is not None else []):
+            if k4[3] >= 0 and cv2.contourArea(ring) < .006 * W * H: cv2.drawContours(mask, [ring], -1, 255, cv2.FILLED); cv2.drawContours(mask, [ring], -1, 255, 3)
+        if stand['scale'] < 1: mask = (mask * np.clip(np.minimum(np.arange(W) + 1, W - np.arange(W)) / (.05 * W), 0, 1)).astype(np.uint8)          # made smaller: an arm cut off by the picture's side fades out
+        # At the soft edge the picture still holds the room: take the speaker's own colour from just inside. Done at a quarter of the size: it is a blur.
+        core = cv2.resize((mask > 242).astype(np.float32), (W // 4, H // 4), interpolation=cv2.INTER_AREA); tiny = cv2.resize(cv2.bitwise_and(who, who, mask=(mask > 242).astype(np.uint8)), (W // 4, H // 4), interpolation=cv2.INTER_AREA).astype(np.float32)
+        near = cv2.GaussianBlur(core, (0, 0), 1.25); own = np.clip(cv2.GaussianBlur(tiny, (0, 0), 1.25) / np.maximum(near, 1e-3)[..., None], 0, 255).astype(np.uint8)
+        edge = (mask > 0) & (mask < 250); y, x = np.nonzero(edge)
+        if len(y):
+            own = cv2.resize(own, (W, H), interpolation=cv2.INTER_LINEAR); near = cv2.resize(near, (W, H), interpolation=cv2.INTER_LINEAR)
+            part = ((1 - mask[y, x] / 255) * np.clip(near[y, x] / .06, 0, 1))[:, None]; who = who.copy(); who[y, x] = who[y, x] * (1 - part) + own[y, x] * part
+        who = cv2.warpAffine(who, move, (w, h), flags=cv2.INTER_AREA if size < .8 else cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        mask = cv2.warpAffine(mask, move, (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
+    else:
+        who = cv2.warpAffine(who, move, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        mask = np.clip(window_mask({**stand['window'], 'rotate': 0}) * 255, 0, 255).astype(np.uint8)
+    # a soft shadow, so they stand off the page; only the part of the frame they are in is worked on
+    soft = cv2.GaussianBlur(cv2.resize(mask, (w // 8, h // 8), interpolation=cv2.INTER_AREA).astype(np.float32) / 255, (0, 0), max(.6, 26 * unit / 8))
+    rows = np.nonzero(soft.max(axis=1) > .003)[0]
+    if not len(rows): return image
+    top = int(rows[0]) * h // (h // 8); out = image.copy(); soft = cv2.resize(soft, (w, h), interpolation=cv2.INTER_LINEAR)[top:]; m = mask[top:].astype(np.float32) / 255
+    back = (1 - .38 * soft) * (1 - m)
+    out[top:] = cv2.add(cv2.multiply(image[top:, :, :3], cv2.merge([back] * 3), dtype=cv2.CV_8U), cv2.multiply(who[top:], cv2.merge([m] * 3), dtype=cv2.CV_8U))
+    return out
+_STEEP = np.clip((np.arange(256) / 255 - .42) / .53 * 255, 0, 255).astype(np.uint8)
+
 # ---------- layouts: the clip in one or two windows over a backdrop ----------
 unit = w / plan.get('formatWidth', w)          # plan numbers are storyboard pixels (1080 wide)
 def window_mask(pane, grow=0.0):
@@ -205,7 +261,10 @@ for index in range(max(needed) + 1 if needed else 0):
             if below: image = over(image, cv2.imread(below, cv2.IMREAD_UNCHANGED))
             for pane in state['panes']: image = place(image, raw if pane.get('raw') else graded, pane)
     cut = persons[index] if index < len(persons) else None          # graphics behind the person ("behind": "person"): a third picture
-    if cut and top.shape[2] == 4: image = behind_person(image, cv2.imread(cut, cv2.IMREAD_UNCHANGED), index)
+    if stand and any(a <= index < b for a, b in stand['spans']):
+        if cut: image = over(image, cv2.imread(cut, cv2.IMREAD_UNCHANGED))
+        image = in_front(image, index)
+    elif cut and top.shape[2] == 4: image = behind_person(image, cv2.imread(cut, cv2.IMREAD_UNCHANGED), index)
     image = over(image, top)
     image = timed_effects(image, index, 'all')
     if only: cv2.imwrite(str(Path(output) / f'{index:05d}.jpg'), image, [cv2.IMWRITE_JPEG_QUALITY, 90])

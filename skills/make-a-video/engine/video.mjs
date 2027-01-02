@@ -81,20 +81,22 @@ function talk() {
     // A new caption starts after a comma, and where a new sentence begins without a full stop.
     breaks = words.map((w, i) => i && (/[,:;]$/.test(words[i - 1].text) || /^[A-Z](?!['’]|$)/.test(w.text) && w.start - words[i - 1].end > .3) ? i : 0).filter(Boolean), layouts = [{at: 0, to: 'full', ramp: 0}], overlays = [], sounds = [], clips = [], size = f => (spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'default=nw=1:nk=1', f], {encoding: 'utf8'}).stdout ?? '').trim().split('\n').map(Number),
     // Above the speaker (a card in the split screen), or over the whole frame.
-    above = x => x.show === 'photo' && !x.full && !x.stack; let from = 0;
+    above = x => x.show === 'photo' && !x.full && !x.stack && !x.behind, stand = place(faces, mid), spans = []; let from = 0;
   const list = (v.pictures ?? []).map((x, i) => { const where = `Picture ${i + 1}`; if (!shows.includes(x.show)) problems.push(`${where}: no "${x.show}". There is: ${shows.join(', ')}.`); const start = when(x.from ?? 0, words, where, from); from = Math.max(from, start); const stopAt = x.to != null ? when(x.to, words, where + ' "to"', start + .01) : null; return {x, where, start, stopAt}; });
   list.forEach(({x, where, start, stopAt}, i) => {
-    const next = list[i + 1]?.start ?? end, to = Math.min(stopAt ?? start + 3.2, next, end), dur = +(to - start).toFixed(3); if (dur < .7) { problems.push(`${where} is only on screen for ${dur} s.`); return; }
-    if (dur > 6) notes.push(`${where} stays for ${dur} s. Move inside it with "look", or use two.`);
+    if (x.behind && !['photo', 'clip'].includes(x.show)) problems.push(`${where}: "behind" works with photo and clip.`);
+    const near2 = list[i + 1], next = near2?.start ?? end, to = Math.min(stopAt ?? start + (x.behind ? 5 : 3.2), next, end), dur = +(to - start).toFixed(3); if (x.behind) spans.push([start, next - to < .12 && near2?.x.behind ? next : to].map(s => Math.ceil(s * 30 - .001))); if (dur < .7) { problems.push(`${where} is only on screen for ${dur} s.`); return; }
+    if (dur > (x.behind ? 9 : 6) && !Array.isArray(x.mark?.[0])) notes.push(`${where} stays for ${dur} s. Move inside it with "look", or use two.`);
     if (x.show === 'clip') {
       const f = x.file ? resolve(dir, x.file) : null; if (!f || !existsSync(f)) { problems.push(`${where}: no clip at ${x.file}. "clip" needs "file".`); return; }
       const [w, h, long] = size(f), skip = Number(x.start ?? 0); if (!w || !long) { problems.push(`${where}: ${x.file} is not a video.`); return; } if (skip + dur > long + .05) { problems.push(`${where} needs ${dur} s, but ${x.file} has ${Math.max(0, long - skip).toFixed(1)} s from there.`); return; }
-      clips.push({f, stamp: statSync(f).mtimeMs, start, to, skip, tall: h / w > 1.3, over: next - to < .12 && list[i + 1] && !above(list[i + 1].x) && (list[i + 1].x.full || list[i + 1].x.stack) ? .1 : -.001}); return;
+      clips.push({f, stamp: statSync(f).mtimeMs, start, to, skip, tall: h / w > 1.3, ...(x.behind ? {middle: (224 + stand.top) / 2, high: stand.top - 224} : {}), over: next - to < .12 && list[i + 1] && !above(list[i + 1].x) && (list[i + 1].x.full || list[i + 1].x.stack) ? .1 : -.001}); return;
     }
     if (x.show === 'photo' && x.img && !x.img.startsWith('app:') && existsSync(resolve(dir, x.img))) { const [w] = size(resolve(dir, x.img)), need = x.stack ? 500 * x.stack : 600; if ((x.full || x.stack) && w < need) notes.push(`${where} is only ${w} px wide, so it looks soft over the whole frame. Use a larger one, or put it above the speaker.`); }
     if (x.img && list.slice(0, i).some(o => o.x.img === x.img)) notes.push(`${where} shows ${x.img} again. A new picture holds people better.`);
     const near = words.filter(w => w.start >= start - .01 && w.start < to).map(w => ({...w, start: w.start - start})), pr = props(x, near, where, ['show', 'from', 'to']);
-    const meets = next - to < .12 && i + 1 < list.length; if (start < .05) pr.now = true; if (meets) pr.cut = true; overlays.push({piece: `overlays/${x.show}`, start, end: to, ...(x.full || x.stack ? {cutaway: true, region: {x: 0, y: 0, width: 1080, height: 1920}, sound: false} : {}), props: {...pr, brand, dur}}); sounds.push(...heard(x.show, 0, start));
+    if (x.mark && [pr.at ?? 0].flat().some(a => a > dur - .3)) notes.push(`${where}: a mark comes after the picture is gone (${[pr.at].flat().join(', ')} s, and it stays ${dur} s). "at" counts from when the picture appears.`);
+    const meets = next - to < .12 && i + 1 < list.length; if (start < .05) pr.now = true; if (meets) pr.cut = true; overlays.push({piece: `overlays/${x.show}`, start, end: to, ...(x.behind ? {behind: 'person', cutaway: true, region: {x: 0, y: 0, width: 1080, height: 1920}, sound: false} : x.full || x.stack ? {cutaway: true, region: {x: 0, y: 0, width: 1080, height: 1920}, sound: false} : {}), props: {...pr, ...(x.behind ? {floor: cutter() ? stand.top : stand.top - 52} : {}), brand, dur}}); sounds.push(...heard(x.show, 0, start));
     const tall = above(x), prev = list[i - 1], joined = prev && overlays.at(-2) && Math.abs(overlays.at(-2).end - start) < .12 && above(prev.x);
     if (tall) { if (!joined) { const box = {at: start, x: 0, y: 830, width: 1080, height: 1090, radius: 0, ramp: 0, focus: 1, face: [.5, seat], backdrop: v.backdrop ?? 'blur'}; if (start < .05) layouts[0] = {...box, at: 0}; else layouts.push(box); } const n = list[i + 1]; if (!(n && above(n.x) && Math.abs(n.start - to) < .12) && to < end - .1) { layouts.push({at: to, to: 'full', ramp: 0}); } }
   });
@@ -104,17 +106,40 @@ function talk() {
   if (list[0] && list[0].start < .1 && above(list[0].x) && !list[0].x.title) notes.push('The first frame has no headline. Add "title" to picture 1: the promise in up to 6 words, such as "1 call → $5,000".');
   const busy = [...overlays, ...clips.map(c => ({start: c.start, end: c.to}))].sort((a, b) => a.start - b.start), calm = Math.max(busy.at(-1)?.end ?? 0, end - 4), trim = (a, b) => { for (const z of [...zooms]) if (z.start < b && z.end > a) { zooms.splice(zooms.indexOf(z), 1); if (a - z.start > .3) zooms.push({...z, end: a}); if (z.end - b > .3) zooms.push({...z, start: b}); } };
   if (end - calm > 1.2) { trim(calm, end); zooms.push({start: calm, end, scale: 1.14, rampIn: end - calm, rampOut: 0}); }
-  clips.forEach(c => trim(c.start, c.to)); zooms.sort((a, b) => a.start - b.start);
+  clips.forEach(c => trim(c.start, c.to)); spans.forEach(([a, b]) => trim(a / 30, b / 30)); zooms.sort((a, b) => a.start - b.start);
   if (list.filter(o => above(o.x)).length > 3 && !list.some(o => o.x.full || o.x.stack || o.x.show === 'clip')) notes.push('Every picture is above the speaker. Let two or three fill the frame: "full": true, or "stack": 2 for a video call.');
   let gap = 0, b = 0; for (const o of [...busy, {start: end, end}]) { if (o.start - b > 7) gap++; b = o.end; } if (gap) notes.push(`${gap} stretch(es) of over 7 s with no picture. Fine if you want it calm; else add real proof there.`);
-  save(at('storyboard.json'), {title: v.title ?? name, language: v.language ?? 'en-US', theme: look, captions: look, clipsAt: clips.map(c => +((c.start + c.to) / 2).toFixed(2)), footage: {file: withClips(clips), duration: end}, zooms, effects: [], transitions: [], layouts, overlays, sounds, captionPlacement: 'fixed', captionTrack: [], captionBreaks: breaks});
+  spans.forEach(([, b], i) => { const gap = (spans[i + 1]?.[0] ?? 1e9) - b; if (gap > 0 && gap < 45) notes.push(`At ${(b / 30).toFixed(1)} s the speaker is back in the room for only ${(gap / 30).toFixed(1)} s, which looks like a mistake. Let the picture before it run on, or leave at least 1.5 s.`); });
+  const masks = spans.length && !problems.length ? cutOut(spans) : null;
+  save(at('storyboard.json'), {...(spans.length ? {stand: {footage: 'footage.mp4', masks, spans, scale: stand.scale, dx: stand.dx, dy: stand.dy, chin: stand.chin, window: stand.window}} : {}), title: v.title ?? name, language: v.language ?? 'en-US', theme: look, captions: look, clipsAt: clips.map(c => +((c.start + c.to) / 2).toFixed(2)), footage: {file: withClips(clips), duration: end}, zooms, effects: [], transitions: [], layouts, overlays, sounds, captionPlacement: 'fixed', captionTrack: [], captionBreaks: breaks});
+}
+/** Where the speaker stands in front of a picture: the chin just above the caption. Full size, so an arm that leaves the picture leaves the frame too; only a very close face is made smaller. */
+function place(faces, mid) {
+  const all = faces.track.filter(f => f[3] > 0), face = k => mid(all.map(f => f[k])), fx = (face(1) ?? .35), fy = (face(2) ?? .4), fw = face(3) ?? .3, fh = face(4) ?? .2, H = fh * 1920, chin = (fy + fh) * 1920, CHIN = 1330;
+  const scale = H > 560 ? +Math.max(.75, 560 / H).toFixed(3) : 1, dy = Math.round(Math.max(1920 - 1920 * scale, CHIN - chin * scale)), dx = scale === 1 ? 0 : Math.round(540 - (fx + fw / 2) * 1080 * scale), top = Math.round(chin * scale + dy - H * scale * 1.42);
+  return {scale, dx, dy, chin: +(fy + fh).toFixed(3), top: Math.max(620, top), window: {x: 130, y: Math.max(620, top) - 30, width: 820, height: 1560 - Math.max(620, top) + 30, radius: 56}};
+}
+const cutter = () => process.platform === 'darwin' && !process.env.POSTONCE_NO_CUTOUT;
+/** The speaker's outline for the frames where something is behind them (kept in edit/person). Without a Mac: null, and they get a rounded window. */
+function cutOut(spans) {
+  if (!cutter()) { notes.push('The speaker is in a rounded window: cutting them out needs a Mac.'); return null; }
+  const masks = at('edit/person'), mark = join(masks, 'of.txt'), of = String(statSync(at('footage.mp4')).mtimeMs); if (existsSync(masks) && (!existsSync(mark) || readFileSync(mark, 'utf8') !== of)) rmSync(masks, {recursive: true}); mkdirSync(masks, {recursive: true}); writeFileSync(mark, of);
+  const file = n => String(n).padStart(5, '0') + '.jpg', gaps = []; for (const [a, b] of spans) for (let i = a + 1; i <= b; i++) if (!existsSync(join(masks, file(i)))) { if (gaps.at(-1)?.[1] === i - 1) gaps.at(-1)[1] = i; else gaps.push([i, i]); }
+  if (!gaps.length) return 'edit/person'; console.log(`Cutting the speaker out, ${(gaps.reduce((n, [a, b]) => n + b - a + 1, 0) / 30).toFixed(0)} s of video. About 3 seconds for each.`);
+  const tmp = at('edit/person-frames');
+  try { for (const [a, b] of gaps) {
+    rmSync(tmp, {recursive: true, force: true}); mkdirSync(tmp, {recursive: true});
+    const f = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', at('footage.mp4'), '-vf', `select='between(n,${a - 1},${b - 1})'`, '-fps_mode', 'passthrough', '-start_number', String(a), '-q:v', '2', join(tmp, '%05d.jpg')], {encoding: 'utf8'}), got = readdirSync(tmp).length;
+    if (f.status || !got) throw Error(f.stderr); const r = spawnSync('osascript', ['-l', 'JavaScript', join(root, 'pipeline/person.js'), tmp, masks, String(a), String(a + got - 1)], {encoding: 'utf8'}); if (r.status) throw Error(r.stderr);
+  } } catch (e) { notes.push(`The speaker could not be cut out, so they are in a rounded window. (${String(e.message).trim().slice(-200)})`); return null; } finally { rmSync(tmp, {recursive: true, force: true}); }
+  return 'edit/person';
 }
 /** The user's own clips over the whole frame, under the same voice: a copy of the footage with them laid in. */
 function withClips(clips) {
   if (!clips.length) return 'footage.mp4';
   const out = 'footage-clips.mp4', key = JSON.stringify([statSync(at('footage.mp4')).mtimeMs, clips]), mark = at('edit/clips.txt'); if (existsSync(at(out)) && existsSync(mark) && readFileSync(mark, 'utf8') === key) return out;
   if (problems.length) return 'footage.mp4';
-  const fit = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', chain = clips.map((c, i) => { const head = `[${i + 1}:v]fps=30,setpts=PTS-STARTPTS+${c.start}/TB`; return (c.tall ? `${head},${fit},setsar=1[c${i}]` : `${head},split[a${i}][b${i}];[a${i}]${fit},boxblur=40:2,eq=brightness=-.25,setsar=1[d${i}];[b${i}]scale=1080:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[e${i}];[d${i}][e${i}]overlay=(W-w)/2:780-h/2[c${i}]`) + `;[${i ? 'v' + i : '0:v'}][c${i}]overlay=eof_action=pass:enable='between(t,${(c.start - .001).toFixed(3)},${(c.to + c.over).toFixed(3)})'[v${i + 1}]`; });
+  const fit = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920', chain = clips.map((c, i) => { const head = `[${i + 1}:v]fps=30,setpts=PTS-STARTPTS+${c.start}/TB`; return (c.tall ? `${head},${fit},setsar=1[c${i}]` : `${head},split[a${i}][b${i}];[a${i}]${fit},boxblur=40:2,eq=brightness=-.25,setsar=1[d${i}];[b${i}]scale=1080:${c.middle ? Math.round(c.high) : 1080}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[e${i}];[d${i}][e${i}]overlay=(W-w)/2:${Math.round(c.middle ?? 780)}-h/2[c${i}]`) + `;[${i ? 'v' + i : '0:v'}][c${i}]overlay=eof_action=pass:enable='between(t,${(c.start - .001).toFixed(3)},${(c.to + c.over).toFixed(3)})'[v${i + 1}]`; });
   const r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', at('footage.mp4'), ...clips.flatMap(c => ['-ss', String(c.skip), '-t', String(+(c.to - c.start + .2).toFixed(3)), '-i', c.f]), '-filter_complex', chain.join(';'), '-map', `[v${clips.length}]`, '-map', '0:a', '-c:v', 'libx264', '-crf', '16', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', at(out)], {encoding: 'utf8'});
   if (r.status) stop('Could not lay in the clips: ' + (r.stderr ?? '').slice(-600)); writeFileSync(mark, key); return out;
 }
@@ -157,7 +182,7 @@ if (cmd === 'cut') {
   if (cmd === 'make') { console.log('Making the video. This takes one to five minutes.'); const r = spawnSync(process.execPath, [join(root, 'pipeline/make.mjs'), name, ...rest], {cwd: root, encoding: 'utf8', maxBuffer: 1 << 28}), said = (r.stdout ?? '') + (r.stderr ?? ''), told = said.split(/[\r\n]+/).filter(l => /^\s*(PASS|FAIL|WARN|fix:|Sheet)/.test(l)); console.log((told.length ? told : said.split(/[\r\n]+/).slice(-30)).join('\n')); if (existsSync(at('out/cut.mp4'))) console.log(`\nThe video: ${at('out/cut.mp4')}`); if (r.status) stop('It is made, but fix each FAIL above and make it again.'); }
   else {
     const sb = json(at('storyboard.json'));
-    if (talking) { const t = [0.05, ...(sb.clipsAt ?? []), ...sb.overlays.map(o => +(o.start + Math.min((o.end - o.start) * .75, 1.6)).toFixed(2)), sb.footage.duration - .2]; run('frames.mjs', [name, ...t.map(String), '--scale', '0.35', '--no-check'], true); sheet(readdirSync(at('out/frames')).filter(x => /\.(png|jpg)$/.test(x) && x !== 'sheet.jpg').map(x => at('out/frames/' + x)).sort((a, b) => parseFloat(/[\d.]+/.exec(a.split('/').at(-1))[0]) - parseFloat(/[\d.]+/.exec(b.split('/').at(-1))[0]))); console.log(at('out/look.jpg')); }
+    if (talking) { const t = [0.05, ...(sb.clipsAt ?? []), ...sb.overlays.flatMap(o => o.behind && o.props.mark ? [o.props.at ?? .5].flat().map(a => +Math.min(o.start + a + .7, o.end - .1).toFixed(2)) : [+(o.start + Math.min((o.end - o.start) * .75, 1.6)).toFixed(2)]), sb.footage.duration - .2]; run('frames.mjs', [name, ...t.map(String), '--scale', '0.35', '--no-check'], true); sheet(readdirSync(at('out/frames')).filter(x => /\.(png|jpg)$/.test(x) && x !== 'sheet.jpg').map(x => at('out/frames/' + x)).sort((a, b) => parseFloat(/[\d.]+/.exec(a.split('/').at(-1))[0]) - parseFloat(/[\d.]+/.exec(b.split('/').at(-1))[0]))); console.log(at('out/look.jpg')); }
     else {
       const said = run('stills.mjs', [name], true), f = readdirSync(at('out/review')).filter(x => /^\d.*\.jpg$/.test(x)).sort(); [...new Set(said.split('\n').filter(l => /FAIL|WARN/.test(l)))].forEach(l => console.log(l.trim()));
       sheet(f.map(x => at('out/review/' + x)));
